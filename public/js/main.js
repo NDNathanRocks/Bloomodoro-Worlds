@@ -67,7 +67,7 @@ async function boot() {
   }
   world.setTheme('meadow');
   world.setGarden({ plants: samplePlants(), totalMin: 130 }, true);
-  sound.setMood(store.get('fg.mood') || 'world');
+  useMood(store.get('fg.mood') || 'world');
   conn = await createConnection();
   wireConnection();
   wireRoomUI();
@@ -1224,23 +1224,41 @@ function openWorlds() {
 }
 
 function updateSoundBtn() { $('soundBtn').innerHTML = sound.on ? ICONS.soundOn : ICONS.soundOff; }
+// Your own mix for each sound mood, kept on this device.
+const mixes = () => { try { return JSON.parse(store.get('fg.mix') || '{}'); } catch { return {}; } };
+function useMood(id) {
+  const m = mixes()[id] || null;
+  sound.setMood(id, m);
+  if (m?.music != null) sound.setMusicVol(m.music); else sound.setMusicVol(0.6);
+}
+function saveMix() { const all = mixes(); all[sound.mood] = { ...sound.levels, music: sound.musicVol }; store.set('fg.mix', JSON.stringify(all)); }
 function openSound() {
-  const L = sound.levels;
-  dialog(`<h2>Sounds and music</h2><p>Pick a mood for your own corner. Only you hear it.</p>
+  const MIX = [['music', '🎵', 'Music'], ['ambience', '🌿', 'World sounds'], ['rain', '🌧️', 'Rain and hiss'], ['texture', '📻', 'Vinyl crackle'], ['fire', '🔥', 'Fireplace'], ['chimes', '🎐', 'Chimes and dings'], ['noise', '🟫', 'Brown noise']];
+  const visible = () => MIX.filter(([k]) => (k !== 'texture' || sound.music === 'lofi') && (k !== 'noise' || sound.music === 'brown') && (k !== 'music' || (sound.music && sound.music !== 'brown')));
+  const val = k => k === 'music' ? sound.musicVol : (sound.levels[k] ?? 0);
+  const mixHtml = () => { const cur = SOUND_MOODS.find(m => m.id === sound.mood); return `<div class="mixHead"><b>Your mix for ${esc(cur?.label || '')}</b><button type="button" class="link" id="mixReset">Reset</button></div>${visible().map(([k, ic, l]) => `<label class="slider mixRow"><span>${ic} ${l}</span><input type="range" min="0" max="1" step="0.05" value="${val(k)}" data-k="${k}"><em>${val(k) < 0.02 ? 'Off' : Math.round(val(k) * 100) + '%'}</em></label>`).join('')}`; };
+  dialog(`<h2>Sounds and music</h2><p>Pick a mood for your own corner, then mix it how you like. Only you hear it.</p>
     <label class="toggle"><input type="checkbox" id="sOn" ${sound.on ? 'checked' : ''}> Sounds on</label>
     <div class="moods">${SOUND_MOODS.map(m => `<button type="button" class="mood m-${m.id}" data-mood="${m.id}" aria-pressed="${m.id === sound.mood}"><b>${esc(m.label)}</b><span>${esc(m.text)}</span></button>`).join('')}</div>
-    <label class="slider">Music<input type="range" min="0" max="1" step="0.05" value="${sound.musicVol}" id="musicVol"></label>
-    <details class="mix"><summary>Fine-tune the mix</summary>
-    ${[['ambience', 'World'], ['rain', 'Rain'], ['fire', 'Fireplace'], ['chimes', 'Chimes']].map(([k, l]) => `<label class="slider">${l}<input type="range" min="0" max="1" step="0.05" value="${L[k]}" data-k="${k}"></label>`).join('')}</details>
+    <div class="mixBox" id="mixBox">${mixHtml()}</div>
     <label class="toggle"><input type="checkbox" id="pocketOn" ${(store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on' ? 'checked' : ''}> Keep playing when my screen is off</label>
     <label class="toggle"><input type="checkbox" id="lockOn" ${store.get('fg.lock') !== 'off' ? 'checked' : ''}> Show the timer on my lock screen</label>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
     const turnOn = () => { if (!sound.on) { sound.setOn(true); store.set('fg.sound', 'on'); b.querySelector('#sOn').checked = true; updateSoundBtn(); } };
+    const wireMix = () => {
+      const box = b.querySelector('#mixBox');
+      box.querySelectorAll('[data-k]').forEach(r => r.oninput = () => {
+        turnOn(); const k = r.dataset.k, v = +r.value;
+        if (k === 'music') sound.setMusicVol(v); else sound.setLevel(k, v);
+        r.nextElementSibling.textContent = v < 0.02 ? 'Off' : Math.round(v * 100) + '%';
+        saveMix(); syncPocketSoon();
+      });
+      box.querySelector('#mixReset').onclick = () => { const all = mixes(); delete all[sound.mood]; store.set('fg.mix', JSON.stringify(all)); useMood(sound.mood); box.innerHTML = mixHtml(); wireMix(); syncPocketSoon(); };
+    };
+    wireMix();
     b.querySelector('#sOn').onchange = e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); sound.setTheme(state?.theme || 'meadow'); syncPocket(); };
     b.querySelector('#pocketOn').onchange = e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); if (e.target.checked) toast('Your mood keeps playing when the screen is off.'); };
-    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); sound.setMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); syncPocket(); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelectorAll('[data-k]').forEach(r => (r.value = sound.levels[r.dataset.k])); });
-    b.querySelector('#musicVol').oninput = e => { turnOn(); sound.setMusicVol(+e.target.value); syncPocketSoon(); };
-    b.querySelectorAll('[data-k]').forEach(r => r.oninput = () => { turnOn(); sound.setLevel(r.dataset.k, +r.value); });
+    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); useMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); syncPocket(); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelector('#mixBox').innerHTML = mixHtml(); wireMix(); });
     b.querySelector('#lockOn').onchange = e => { store.set('fg.lock', e.target.checked ? 'on' : 'off'); if (e.target.checked && state && state.phase !== 'idle') startLock(); else lock.stop(); };
   });
 }
@@ -1456,11 +1474,11 @@ async function syncPocket() {
     sound.setRecorded(false); return;
   }
   const theme = sound.forceTheme || sound.theme || 'meadow';
-  const key = `${sound.mood}|${theme}|${sound.musicVol.toFixed(1)}`;
+  const key = `${sound.mood}|${theme}|${sound.musicVol.toFixed(2)}|${JSON.stringify(sound.levels)}`;
   if (key !== pocketKey || !pocketUrl) {
     pocketKey = key; const job = ++pocketJob;
     let url = null;
-    try { url = await recordMood({ mood: sound.mood, theme, musicVol: sound.musicVol }); } catch (e) { console.warn('pocket', e); }
+    try { url = await recordMood({ mood: sound.mood, theme, musicVol: sound.musicVol, levels: sound.levels }); } catch (e) { console.warn('pocket', e); }
     if (job !== pocketJob || !url) return;
     const old = pocketUrl; pocketUrl = url;
     if (old) setTimeout(() => URL.revokeObjectURL(old), 4000);

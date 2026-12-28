@@ -4,24 +4,25 @@ const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
 // Ready-made moods: each sets the ambience mix and a style of gentle music.
 export const MOODS = [
-  { id: 'world', label: 'World sounds', text: 'Whatever this world sounds like', levels: { ambience: 0.6, rain: 0, fire: 0, chimes: 0.6 }, music: null },
-  { id: 'lofi', label: 'Lo-fi café', text: 'Warm keys, a lazy beat, vinyl crackle', levels: { ambience: 0.15, rain: 0.12, fire: 0, chimes: 0.5 }, music: 'lofi' },
-  { id: 'cabin', label: 'Rainy cabin', text: 'Rain on the roof, a fire, slow piano', levels: { ambience: 0.1, rain: 0.65, fire: 0.6, chimes: 0.5 }, music: 'piano' },
-  { id: 'forest', label: 'Forest morning', text: 'Birdsong, breeze and a soft pad', levels: { ambience: 0.7, rain: 0, fire: 0, chimes: 0.6 }, music: 'pad', forceTheme: 'meadow' },
-  { id: 'ocean', label: 'Ocean night', text: 'Slow waves and deep, calm chords', levels: { ambience: 0.75, rain: 0, fire: 0, chimes: 0.4 }, music: 'pad', forceTheme: 'tide' },
-  { id: 'deep', label: 'Deep focus', text: 'Soft brown noise, nothing else', levels: { ambience: 0, rain: 0, fire: 0, chimes: 0.3 }, music: 'brown' },
+  { id: 'world', label: 'World sounds', text: 'Whatever this world sounds like', levels: { ambience: 0.6, rain: 0, fire: 0, chimes: 0.6, texture: 0 }, music: null },
+  { id: 'lofi', label: 'Lo-fi café', text: 'Warm keys, a lazy beat, vinyl crackle', levels: { ambience: 0.1, rain: 0, fire: 0, chimes: 0.5, texture: 0.5 }, music: 'lofi' },
+  { id: 'cabin', label: 'Rainy cabin', text: 'Rain on the roof, a fire, slow piano', levels: { ambience: 0.1, rain: 0.65, fire: 0.6, chimes: 0.5, texture: 0 }, music: 'piano' },
+  { id: 'forest', label: 'Forest morning', text: 'Birdsong, breeze and a soft pad', levels: { ambience: 0.7, rain: 0, fire: 0, chimes: 0.6, texture: 0 }, music: 'pad', forceTheme: 'meadow' },
+  { id: 'ocean', label: 'Ocean night', text: 'Slow waves and deep, calm chords', levels: { ambience: 0.75, rain: 0, fire: 0, chimes: 0.4, texture: 0 }, music: 'pad', forceTheme: 'tide' },
+  { id: 'deep', label: 'Deep focus', text: 'Soft brown noise, nothing else', levels: { ambience: 0, rain: 0, fire: 0, chimes: 0.3, texture: 0, noise: 0.55 }, music: 'brown' },
 ];
 
 export class Sound {
   constructor() {
     this.ctx = null; this.on = false; this.layers = {};
-    this.levels = { ambience: 0.55, rain: 0, fire: 0, chimes: 0.6 };
+    this.levels = { ambience: 0.55, rain: 0, fire: 0, chimes: 0.6, texture: 0, noise: 0.55 };
     this.mood = 'world'; this.musicVol = 0.6;
   }
 
-  setMood(id) {
+  // custom: the listener's own mix for this mood, which wins over the preset
+  setMood(id, custom = null) {
     const m = MOODS.find(x => x.id === id) || MOODS[0];
-    this.mood = m.id; this.levels = { ...m.levels };
+    this.mood = m.id; this.levels = { noise: 0.55, ...m.levels, ...(custom || {}) };
     this.music = m.music; this.forceTheme = m.forceTheme || null;
     this.apply();
   }
@@ -98,8 +99,9 @@ export class Sound {
     // soft drums
     if (pos === 0 || pos === 5) { const c = this.ctx, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.15); g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.connect(g); g.connect(this.musicBus); o.start(t); o.stop(t + 0.3); }
     if (pos === 2 || pos === 6) this.noiseHit(t, 0.12, 0.05, 'bandpass', 1800);
-    this.noiseHit(t, 0.04, pos % 2 ? 0.012 : 0.02, 'highpass', 7000);
-    if (Math.random() < 0.3) this.noiseHit(t + Math.random() * 0.2, 0.01, 0.02, 'highpass', 3000); // vinyl crackle
+    const tex = this.levels.texture ?? 0.5;
+    this.noiseHit(t, 0.04, (pos % 2 ? 0.012 : 0.02) * Math.min(1, 0.4 + tex), 'highpass', 7000);
+    if (tex > 0.02 && Math.random() < 0.3 * Math.min(1, tex * 2)) this.noiseHit(t + Math.random() * 0.2, 0.01, 0.04 * tex, 'highpass', 3000); // vinyl crackle
   }
   pianoStep(t, step) {
     const scale = [261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3];
@@ -154,7 +156,7 @@ export class Sound {
     set(this.layers.rain, (L.rain + (th === 'neon' ? L.ambience * 0.8 : 0)) * 0.35);
     set(this.layers.fire, (L.fire + L.ambience * warm) * 0.9);
     set(this.layers.fireBed, (L.fire + L.ambience * warm) * 0.25);
-    set(this.layers.brown, this.music === 'brown' ? 0.55 : 0);
+    set(this.layers.brown, this.music === 'brown' ? (L.noise ?? 0.55) : 0);
   }
 
   setOn(on) {
@@ -226,12 +228,12 @@ export class Sound {
 // Records a seamless loop of a mood (ambience and music) into a small audio
 // file. A phone keeps playing an audio file with the screen off, while live
 // Web Audio stops, so this is how the ambience carries on in your pocket.
-export async function recordMood({ mood, theme, musicVol = 0.6, secs = 48 }) {
+export async function recordMood({ mood, theme, musicVol = 0.6, levels = null, secs = 48 }) {
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!OAC) return null;
   const rate = 22050, fade = 4, total = secs + fade;
   const ctx = new OAC(2, Math.ceil(total * rate), rate);
-  const s = new Sound(); s.on = true; s.theme = theme; s.musicVol = musicVol; s.setMood(mood); s.build(ctx);
+  const s = new Sound(); s.on = true; s.theme = theme; s.musicVol = musicVol; s.setMood(mood, levels); s.build(ctx);
   s.master.gain.value = 0.9;
   for (let t = 0; t < total; t += 0.22) { s.offT = t; s.sprinkle(); }
   if (s.music && s.music !== 'brown') {
