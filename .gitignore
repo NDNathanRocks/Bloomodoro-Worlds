@@ -3,3 +3,4 @@ data/
 .env
 public/_og.html
 public/_trailer.html
+public/_*.html
