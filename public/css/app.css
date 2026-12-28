@@ -399,3 +399,6 @@ body[data-coach=start] #timerCard, body[data-coach=react] .dock { box-shadow: 0 
   .moods { grid-template-columns: 1fr 1fr; }
   .milestone { top: 26%; font-size: 16px; }
 }
+
+.fine.legal{margin-top:10px;opacity:.75}
+.fine.legal a{color:inherit}
