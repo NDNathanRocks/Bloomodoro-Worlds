@@ -73,6 +73,7 @@ async function boot() {
   wireRoomUI();
   applyCalm();
   if ('serviceWorker' in navigator && conn.mode === 'live') navigator.serviceWorker.register('sw.js').catch(() => {});
+  watchForUpdates();
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
   await conn.restore();
   if (conn.user) { myStats = { ...emptyStats(), ...conn.user.stats }; if (!profile.name) { profile.name = conn.user.name; if (conn.user.avatar) profile.avatar = cleanAvatar(conn.user.avatar); saveProfile(); } }
@@ -314,6 +315,7 @@ function wireConnection() {
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
   conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
+  conn.on('friendInvite', f => { sound.nudge?.(); navigator.vibrate?.([60, 40, 60]); toast(`${f.name} invited you to ${f.roomName} 🌱`, 'warm', f.roomId === state?.id ? null : { label: 'Join', fn: () => enterRoom(f.roomId) }, 20000); });
   conn.on('friendPing', f => toast(`${f.name} wants to focus with you 🌱`, 'warm', f.roomId ? { label: 'Join', fn: () => enterRoom(f.roomId) } : null));
   conn.on('kicked', k => { toast(k.text || 'You were removed from this world.'); $('leaveBtn').click(); });
   conn.on('fatal', msg => { toast(msg); conn.signOut(); showWelcome(); });
@@ -701,13 +703,13 @@ function notify(title, body) {
   try { new Notification(title, { body, icon: 'icons/icon-192.png', tag: 'bloomodoro' }); } catch {}
 }
 
-function toast(text, kind = '', action = null) {
+function toast(text, kind = '', action = null, ms = 0) {
   const t = document.createElement('div'); t.className = 'toast ' + kind;
   const span = document.createElement('span'); span.textContent = text; t.appendChild(span);
   if (action) { const b = document.createElement('button'); b.className = 'btn small'; b.textContent = action.label; b.onclick = () => { action.fn(); t.remove(); }; t.appendChild(b); }
   $('toasts').appendChild(t);
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
-  setTimeout(() => t.remove(), action ? 7000 : 3800);
+  setTimeout(() => t.remove(), ms || (action ? 7000 : 3800));
 }
 
 let walkHintDone = false;
@@ -827,13 +829,34 @@ async function invite() {
   const url = inviteLink(state.id);
   if (conn.mode === 'demo') return dialog(`<h2>Invite friends</h2><p>In the preview your friends are pretend. Once ${APP} is online, this shares a link like this one, and anyone who opens it joins your garden:</p><input readonly value="${esc(url)}"><div class="dlgFoot"><button class="btn primary">Got it</button></div>`);
   const card = await worldCard();
-  dialog(`<h2>Invite friends</h2><p>Have them scan the code with their phone camera, or send the link.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="QR code to join ${esc(state.name)}">
+  dialog(`<h2>Invite friends</h2><div id="invFriends" class="invFriends"></div><p>Or have them scan the code with their phone camera, or send the link.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="QR code to join ${esc(state.name)}">
     ${navigator.share ? '<button class="btn primary wide sendLink" type="button" id="invSend">Send the link</button>' : ''}
     <div class="copyRow"><input readonly value="${esc(url)}" id="invUrl"><button class="btn" type="button" id="invCopy">Copy</button></div>
     <div class="dlgFoot"><button class="btn" type="button" id="invShare">Share the card</button><button class="btn${navigator.share ? '' : ' primary'}">Done</button></div>`, b => {
     b.querySelector('#invSend')?.addEventListener('click', async () => { try { await navigator.share({ title: `Focus with me in ${state.name}`, text: `come lock in with me in ${state.name} 🌸`, url }); } catch {} });
+    renderInviteFriends(b.querySelector('#invFriends'));
     b.querySelector('#invCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied.'); } catch { b.querySelector('#invUrl').select(); } };
     b.querySelector('#invShare').onclick = async () => { const r = await shareCanvas(card, `${state.name.replace(/[^\w ]+/g, '').trim() || 'world'} invite.png`, `Come focus with me in ${state.name} 🌱`, url); if (r === 'saved') toast('Saved the card to your downloads.'); };
+  });
+}
+
+// Friends you can invite straight into this world, with a notification.
+async function renderInviteFriends(box) {
+  if (!box) return;
+  let fl = friendsData;
+  try { fl = await conn.friends(); friendsData = fl; } catch {}
+  const friends = (fl.friends || []).slice().sort((a, b) => b.online - a.online || (b.seen || 0) - (a.seen || 0));
+  if (!friends.length) { box.innerHTML = `<p class="fine">Add friends with your friend code (Profile and settings) and you can invite them here with one tap.</p>`; return; }
+  box.innerHTML = `<div class="invList">${friends.slice(0, 8).map(f => {
+    const here = f.online && f.roomId === state?.id;
+    const status = here ? 'Here with you' : f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
+    return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 34)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status}</span></div>${here ? '' : `<button class="btn small primary" type="button" data-inv="${esc(f.id)}">Invite</button>`}</div>`;
+  }).join('')}</div>`;
+  box.querySelectorAll('[data-inv]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = 'Sending…';
+    const r = await conn.inviteFriend(btn.dataset.inv);
+    if (r?.error) { toast(r.error); btn.disabled = false; btn.textContent = 'Invite'; return; }
+    btn.textContent = 'Invited ✓'; btn.classList.remove('primary');
   });
 }
 
@@ -960,7 +983,7 @@ function openSettings(tab = 'profile') {
       ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
       <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
     return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. To play on another phone, computer or the Home Screen app, use a one-time code below, or sign in with Google on the start screen.'}</p>
-      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button>${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
+      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button><button type="button" class="btn" id="stRefresh">Refresh the app</button>${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
       <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
   };
   const html = () => `<div class="settings"><h2>Profile and settings</h2><div class="avTabs stTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="stBody">${body()}</div>
@@ -994,6 +1017,7 @@ function openSettings(tab = 'profile') {
     b.querySelector('#stSafety')?.addEventListener('click', () => state ? openSafety() : toast('Open a world to see who you’ve blocked there.'));
     b.querySelector('#stInstall')?.addEventListener('click', openInstall);
     b.querySelector('#stLink')?.addEventListener('click', () => openLinkCode());
+    b.querySelector('#stRefresh')?.addEventListener('click', () => refreshApp());
     b.querySelector('#stOut')?.addEventListener('click', () => { dlg.close(); if (state) $('leaveBtn').click(); conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); });
     b.querySelector('#stDelete')?.addEventListener('click', () => confirmDlg('Delete your account?', 'This removes your name, character, stats, friends and settings for good. Worlds you planted stay for the people in them.', 'Delete for good', async () => {
       try { await conn.deleteAccount(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); if (state) $('leaveBtn').click(); showWelcome(); toast('Your account is deleted.'); } catch (e) { toast(e.message); }
@@ -1350,6 +1374,32 @@ function renderQuests() {
     <p class="fine">${done === qs.length ? 'All done for today. New quests tomorrow.' : `Each one is +${QUEST_XP} XP, and finishing all three adds ${QUEST_BONUS} more.`}</p>`;
 }
 
+// ------------------------------------------------------- app updates
+// The Home Screen app can stay open for days, so check now and then whether a
+// newer version is live, and offer a one-tap refresh (never mid-round).
+async function refreshApp() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+  try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch {}
+  location.reload();
+}
+let updateShown = false;
+function watchForUpdates() {
+  if (conn.mode !== 'live' || !conn.config?.build) return;
+  const check = async () => {
+    if (updateShown || document.hidden) return;
+    try {
+      const c = await (await fetch('/api/config', { cache: 'no-store' })).json();
+      if (!c.build || c.build === conn.config.build) return;
+      if (state?.phase === 'focus' && !state.pausedLeft) return; // wait for the break
+      updateShown = true;
+      toast('A fresh version of Bloomodoro is ready.', 'warm', { label: 'Refresh', fn: refreshApp }, 30000);
+      setTimeout(() => { updateShown = false; }, 10 * 60000);
+    } catch {}
+  };
+  setInterval(check, 5 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(check, 1500); });
+}
+
 // ------------------------------------------------------- what's new, once per update
 const NEWS_ID = 'n7';
 function maybeShowNews() {
@@ -1462,8 +1512,8 @@ function renderFriends() {
     ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${picHtml(r, 26)}<b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
     ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
     ${friends.sort((a, b) => b.online - a.online || (b.seen || 0) - (a.seen || 0)).map(f => {
-      const quiet = !f.online && (!f.seen || Date.now() - f.seen > 2 * 3600000);
-      const pinged = f.pinged && Date.now() - f.pinged < 12 * 3600000;
+      const quiet = !(f.online && f.roomId); // anyone not already in a world can get a ping
+      const pinged = f.pinged && Date.now() - f.pinged < 3 * 3600000;
       const status = f.online ? (f.roomName ? `Focusing in ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
       return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 38)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small primary" data-join="${esc(f.roomId)}">Join</button>` : quiet ? `<button class="btn small pingBtn${pinged ? ' done' : ''}" data-ping="${esc(f.id)}" ${pinged ? 'disabled' : ''}>${pinged ? 'Pinged' : '👋 Ping'}</button>` : ''}</div>`;
     }).join('')}`;
@@ -1704,6 +1754,7 @@ function openMenu() {
       ${host ? row('mTimer', '⏱️', 'Timer', `${state.settings.focusMin} min focus · ${state.settings.shortMin} min break`) : ''}
       ${host ? row('mWorld', '🌍', 'Move to another world', 'Your garden comes along') : ''}
       ${row('mUnlocks', '🌱', 'What grows next', 'Landmarks your focus unlocks')}
+      ${row('mInvite', '💌', 'Invite friends', 'Send a friend a notification to join')}
       ${row('mCheer', '📣', 'Cheer everyone on')}
       ${host ? row('mPublic', state.isPublic ? '🔒' : '🌐', state.isPublic ? 'Make private' : 'List in community worlds', !state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? `Opens at level ${PUBLIC_WORLD_LEVEL}` : '', !state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? 'disabled' : '') : ''}
       ${row('mSafety', '🛡️', 'Safety', state.locked ? 'Locked to people who’ve been here' : 'Block, report, lock the world')}
@@ -1714,6 +1765,7 @@ function openMenu() {
       ${row('mJourney', '📈', 'Journey and stats')}
       ${row('mAlerts', '🔔', 'Alerts while I’m away', 'Round ends, pauses and pings')}
       ${!standalone ? row('mInstall', '📲', 'Add to Home Screen', 'Full screen, like an app') : ''}
+      ${row('mRefresh', '🔄', 'Refresh the app', 'Loads the newest version')}
     </div>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
     const on = (id, fn) => b.querySelector('#' + id)?.addEventListener('click', fn);
@@ -1728,6 +1780,8 @@ function openMenu() {
     on('mPublic', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });
     on('mAlerts', async () => { try { await conn.enablePush(); toast('Alerts on. You’ll hear about pauses, round ends and pings while you’re away.'); } catch (e) { toast(e.message); } dlg.close(); });
     on('mInstall', openInstall);
+    on('mInvite', () => invite());
+    on('mRefresh', () => refreshApp());
     on('mUnlocks', () => dialog(`<h2>What grows next</h2><p class="fine">Every person in a round counts toward these.</p><div class="tidyList">${LANDMARKS.map(l => { const done = state.garden.totalMin >= l.at; return `<div class="tidyRow" style="cursor:default"><span>${done ? '✅' : '🌱'}</span><span></span><span><b>${esc(landmarkLabel(state.theme, l))}</b><small>${done ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</small></span></div>`; }).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`));
   });
 }

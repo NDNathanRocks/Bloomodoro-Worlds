@@ -909,3 +909,8 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 @keyframes livePulse { 50% { box-shadow: 0 0 0 5px rgba(74, 148, 134, .18); } }
 .liveNow .fine { margin: 0 4px; }
 .sendLink { margin: 14px 0 0; }
+
+/* invite friends into this world */
+.invFriends { margin: 8px 0 12px; }
+.invList { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+.invList .friend { margin: 0; }

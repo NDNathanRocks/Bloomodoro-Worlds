@@ -153,3 +153,26 @@ test('a one-time code moves your account to another device', async () => {
   // it only works once
   assert.equal((await post('/api/auth/redeem', { code })).status, 400);
 });
+
+test('friends can invite each other into a world, and strangers cannot', async () => {
+  const a = people.a, b = people.b;
+  const sa = await connect(a.token), sb = await connect(b.token);
+  try {
+    const me = async t => (await (await fetch(BASE + '/api/me', { headers: { authorization: 'Bearer ' + t } })).json()).user;
+    const bUser = await me(b.token);
+    assert.equal((await call(sa, 'friend:invite', bUser.id)).error, 'Open a world first, then invite friends into it.');
+    const { id } = await call(sa, 'create', { name: 'Invite test', theme: 'drive' });
+    await call(sa, 'join', { roomId: id, tz: 0 });
+    // not friends yet
+    assert.match((await call(sa, 'friend:invite', bUser.id)).error, /only invite friends/);
+    const added = await call(sa, 'friend:code', bUser.friendCode);
+    assert.ok(added?.ok, JSON.stringify(added));
+    const got = wait(sb, 'friendInvite', () => true);
+    const r = await call(sa, 'friend:invite', bUser.id);
+    assert.ok(r.ok, JSON.stringify(r));
+    const ev = await got;
+    assert.equal(ev.roomId, id); assert.equal(ev.roomName, 'Invite test');
+    // no spamming the same friend
+    assert.match((await call(sa, 'friend:invite', bUser.id)).error, /a moment ago/);
+  } finally { sa.close(); sb.close(); }
+});

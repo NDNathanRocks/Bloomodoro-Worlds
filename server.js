@@ -134,7 +134,7 @@ app.use('/api/', (req, res, next) => {
 });
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'Something went wrong on the server.' }); });
 
-app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, live: true, store: store.kind }));
+app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, live: true, store: store.kind, build: VERSION }));
 
 app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, res) => {
   if (!google) return res.status(400).json({ error: 'Google sign-in is not set up on this server yet.' });
@@ -677,14 +677,35 @@ io.on('connection', socket => {
     const f = await store.getUser(String(to || '').slice(0, 40));
     if (!f || f.deleted || !(user.friends || []).includes(f.id)) return reply({ error: 'You can only ping friends.' });
     if ((f.blocked || []).includes(user.id)) return reply({ ok: true }); // quietly drop it
-    user.pinged = Object.fromEntries(Object.entries(user.pinged || {}).filter(([, at]) => Date.now() - at < 12 * 3600000));
+    user.pinged = Object.fromEntries(Object.entries(user.pinged || {}).filter(([, at]) => Date.now() - at < 3 * 3600000));
     if (user.pinged[f.id]) return reply({ error: `You pinged ${f.name} recently. Give it a little while.` });
-    if (!rate('ping:' + user.id, 8, 24 * 3600000)) return reply({ error: 'That’s plenty of pings for today.' });
+    if (!rate('ping:' + user.id, 12, 24 * 3600000)) return reply({ error: 'That’s plenty of pings for today.' });
     user.pinged[f.id] = Date.now(); store.putUser(user);
     const rid = where.get(user.id);
     const url = rid ? '/?room=' + rid : '/';
     await pushTo(f.id, { title: `${user.name} wants to focus with you 🌱`, body: rid ? 'Tap to join their world.' : 'Open Bloomodoro and grow something together.', url }).catch(() => {});
     for (const s of userSockets.get(f.id) || []) s.emit('friendPing', { from: user.id, name: user.name, roomId: rid || '' });
+    reply({ ok: true, name: f.name });
+  });
+
+  // Invite a friend into the world you're in: a notification with a Join button.
+  const invitedAt = new Map();
+  on('friend:invite', async (to, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (limited()) return reply({ error: 'Slow down a little and try again.' });
+    const rid = where.get(user.id), r = rid && rooms.get(rid);
+    if (!r) return reply({ error: 'Open a world first, then invite friends into it.' });
+    const f = await store.getUser(String(to || '').slice(0, 40));
+    if (!f || f.deleted || !(user.friends || []).includes(f.id)) return reply({ error: 'You can only invite friends.' });
+    if (r.members.get(f.id)?.online) return reply({ error: `${f.name} is already here.` });
+    if ((f.blocked || []).includes(user.id)) return reply({ ok: true, name: f.name });
+    if (Date.now() - (invitedAt.get(f.id + rid) || 0) < 5 * 60000) return reply({ error: `You invited ${f.name} a moment ago.` });
+    if (!rate('invite:' + user.id, 30, 24 * 3600000)) return reply({ error: 'That’s plenty of invites for today.' });
+    invitedAt.set(f.id + rid, Date.now());
+    // a locked world still lets in someone the host invited
+    if (r.locked && r.hostId === user.id && !r.allow.includes(f.id)) r.allow.push(f.id);
+    await pushTo(f.id, { title: `${user.name} invited you to ${r.name} 🌱`, body: r.phase === 'focus' ? 'They’re focusing now. Tap to join them.' : 'Tap to hop in and focus together.', url: '/?room=' + rid }).catch(() => {});
+    for (const s of userSockets.get(f.id) || []) s.emit('friendInvite', { from: user.id, name: user.name, roomId: rid, roomName: r.name });
     reply({ ok: true, name: f.name });
   });
 
