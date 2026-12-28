@@ -90,6 +90,10 @@ class Avatar {
     const hat = buildHat(cfg.hat, cfg.accent, cfg.color);
     if (hat) { hat.position.y = head.position.y + 0.3; this.inner.add(hat); }
     this.can = buildCan(); this.can.position.set(0.55, 0.75, 0.25); this.can.visible = false; this.inner.add(this.can);
+    // little props for the music and gym worlds' focus animations
+    this.bells = [-1, 1].map(x => { const d = buildDumbbell(); d.position.set(x * 0.46 * sc[0], 0.7 * sc[1], 0.12); d.visible = false; this.inner.add(d); return d; });
+    this.mic = buildMic(); this.mic.position.set(0.42 * sc[0], 0.95 * sc[1], 0.2); this.mic.visible = false; this.inner.add(this.mic);
+    this.armY = 0.7 * sc[1];
     this.headY = head.position.y + 0.9;
     this.hat = hat;
     if (this.pet) this.world.scene?.remove(this.pet);
@@ -133,7 +137,8 @@ class Avatar {
         const list = [...this.world.plants.values()];
         const p = list[Math.floor(Math.random() * list.length)];
         const ang = Math.random() * TAU;
-        this.task = Math.random() < 0.75 ? 'water' : 'rest';
+        const th = this.world.themeName;
+        this.task = th === 'beat' ? pickOf(['groove', 'groove', 'sing', 'nod']) : th === 'gym' ? pickOf(['lift', 'lift', 'jog', 'squat']) : Math.random() < 0.75 ? 'water' : 'rest';
         this.target.set(p.position.x + Math.cos(ang) * 0.9, p.position.z + Math.sin(ang) * 0.9);
         this.taskPlant = p; this.taskT = rand(9, 16);
       }
@@ -163,6 +168,10 @@ class Avatar {
     this.armL.rotation.set(0, 0, 0); this.armR.rotation.set(0, 0, 0);
     const watering = !moving && this.task === 'water' && phase === 'focus';
     this.can.visible = watering || this.emote === 'water';
+    const doing = !moving && phase === 'focus' && !this.emote ? this.task : '';
+    this.bells.forEach(b => (b.visible = doing === 'lift'));
+    this.mic.visible = doing === 'sing';
+    this.armL.position.y = this.armR.position.y = this.armY;
     if (this.hat?.userData.float) this.hat.userData.float.position.y = 0.2 + Math.sin(t * 2) * 0.04;
     if (moving) {
       inner.position.y = Math.abs(Math.sin(this.walkT)) * 0.12;
@@ -177,6 +186,32 @@ class Avatar {
       this.can.rotation.z = -0.5 + Math.sin(t * 3) * 0.15;
       inner.rotation.x = 0.12;
       if (Math.random() < dt * 8) this.world.droplet(this.group, this.heading);
+    } else if (doing === 'groove') {
+      const b = t * 7.3; inner.position.y = Math.abs(Math.sin(b)) * 0.14; inner.rotation.z = Math.sin(b / 2) * 0.14; inner.rotation.y = Math.sin(b / 4) * 0.4;
+      this.armL.rotation.z = -0.8 + Math.sin(b) * 0.6; this.armR.rotation.z = 0.8 - Math.sin(b) * 0.6;
+      if (Math.random() < dt * 0.8) this.world.burst(this.group.position, pickOf(['🎵', '🎶', '✨']), 1);
+    } else if (doing === 'sing') {
+      inner.rotation.x = -0.12 + Math.sin(t * 3.6) * 0.06; inner.position.y = Math.abs(Math.sin(t * 3.6)) * 0.05; this.armR.rotation.z = 0.9;
+      this.armL.rotation.z = -0.4 - Math.abs(Math.sin(t * 1.8)) * 1.1;
+      if (Math.random() < dt * 1.2) this.world.burst(this.group.position, pickOf(['🎤', '🎵', '🎶']), 1);
+    } else if (doing === 'nod') {
+      inner.rotation.x = Math.max(0, Math.sin(t * 7.3)) * 0.14;
+      if (Math.random() < dt * 0.5) this.world.burst(this.group.position, '🎧', 1);
+    } else if (doing === 'lift') {
+      const k = (Math.sin(t * 2.6) + 1) / 2; // curl up and down
+      this.armL.position.y = this.armR.position.y = this.armY + k * 0.38;
+      this.bells.forEach(b => (b.position.y = this.armY + k * 0.38));
+      inner.scale.y = 1 - k * 0.04;
+      if (Math.random() < dt * 0.6) this.world.burst(this.group.position, pickOf(['💪', '💦']), 1);
+    } else if (doing === 'jog') {
+      const b = t * 11; inner.position.y = Math.abs(Math.sin(b)) * 0.16;
+      this.footL.position.z = 0.05 + Math.sin(b) * 0.14; this.footR.position.z = 0.05 - Math.sin(b) * 0.14;
+      this.armL.rotation.x = Math.sin(b) * 0.8; this.armR.rotation.x = -Math.sin(b) * 0.8;
+      if (Math.random() < dt * 0.4) this.world.burst(this.group.position, '💦', 1);
+    } else if (doing === 'squat') {
+      const k = (Math.sin(t * 2.2) + 1) / 2; inner.position.y = -k * 0.28; inner.scale.y = 1 - k * 0.06;
+      this.armL.rotation.x = this.armR.rotation.x = -k * 1.3;
+      if (Math.random() < dt * 0.4) this.world.burst(this.group.position, '🔥', 1);
     } else if (!moving && this.task === 'rest' && phase === 'focus') {
       inner.rotation.x = -0.08; inner.position.y = -0.05;
       if (Math.random() < dt * 0.6) this.world.zzz(this);
@@ -333,6 +368,19 @@ function buildPet(kind) {
   return g;
 }
 
+const pickOf = a => a[Math.floor(Math.random() * a.length)];
+function buildDumbbell() {
+  const g = new THREE.Group();
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.32, 6), M('#aab2b8', { metalness: 0.8, roughness: 0.3 })); bar.rotation.x = Math.PI / 2; g.add(bar);
+  for (const z of [-0.14, 0.14]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.07, 10), M('#2e2e36')); w.rotation.x = Math.PI / 2; w.position.z = z; g.add(w); }
+  return g;
+}
+function buildMic() {
+  const g = new THREE.Group();
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 0.22, 8), M('#2a2a36')); g.add(h);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), M('#aab2b8', { metalness: 0.7, roughness: 0.3 })); top.position.y = 0.13; g.add(top);
+  g.rotation.x = -0.6; return g;
+}
 function buildCan() {
   const g = new THREE.Group();
   const b = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.2, 10), M('#6fa8c8', { metalness: 0.2, roughness: 0.5 }));
@@ -508,6 +556,14 @@ export class World {
   groundY() { return 0.0; }
 
   setShift(v) { this.shift = v; this.resize(); }
+  // calmer visuals for older phones: lower resolution, no shadows, fewer particles
+  setCalm(on) {
+    this.calm = on;
+    this.renderer.setPixelRatio(on ? 1 : Math.min(devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !on; this.sun.castShadow = !on;
+    if (this.particleSys) this.particleSys.visible = !on;
+    this.resize();
+  }
 
   setTheme(name) {
     if (this.themeName === name) return;
@@ -594,12 +650,13 @@ export class World {
     const arr = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) arr.set([rand(-14, 14), rand(0, 12), rand(-14, 14)], i * 3);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const color = { fireflies: '#fff2a8', snow: '#ffffff', dust: '#ffe0c0', bubbles: '#ffffff', rain: '#9fb6ff', rise: '#dffaff', sparkle: '#e4d2ff', embers: '#ff8a3c' }[th.particle];
-    const size = { snow: 0.12, rain: 0.07, rise: 0.13, sparkle: 0.14, embers: 0.13 }[th.particle] || 0.16;
+    const color = { fireflies: '#fff2a8', snow: '#ffffff', dust: '#ffe0c0', bubbles: '#ffffff', rain: '#9fb6ff', rise: '#dffaff', sparkle: '#e4d2ff', embers: '#ff8a3c', confetti: '#ffffff', chalk: '#ffffff' }[th.particle];
+    const size = { snow: 0.12, rain: 0.07, rise: 0.13, sparkle: 0.14, embers: 0.13, confetti: 0.2, chalk: 0.1 }[th.particle] || 0.16;
     const add = ['fireflies', 'sparkle', 'embers'].includes(th.particle);
-    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, transparent: true, opacity: th.particle === 'rain' ? 0.55 : 0.85, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    if (th.particle === 'confetti') { const cols = new Float32Array(n * 3), pal = ['#ff4fa3', '#7af5ff', '#ffd34d', '#b48cff', '#ffffff'].map(c => new THREE.Color(c)); for (let i = 0; i < n; i++) { const c = pal[i % pal.length]; cols.set([c.r, c.g, c.b], i * 3); } g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); }
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, vertexColors: th.particle === 'confetti', transparent: true, opacity: th.particle === 'rain' ? 0.55 : th.particle === 'chalk' ? 0.45 : 0.85, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }));
     p.userData.kind = th.particle;
-    this.themeGroup.add(p); this.particleSys = p;
+    this.themeGroup.add(p); this.particleSys = p; p.visible = !this.calm;
   }
 
   buildBloom() {
@@ -995,6 +1052,8 @@ export class World {
         let x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
         if (k === 'snow') { y -= dt * (0.6 + (i % 5) * 0.12); x += Math.sin(t + i) * dt * 0.2; if (y < 0) y = 12; }
         else if (k === 'bubbles') { y += dt * 0.4; if (y > 10) y = 0; }
+        else if (k === 'confetti') { y -= dt * (0.5 + (i % 4) * 0.2); x += Math.sin(t * 2 + i) * dt * 0.6; z += Math.cos(t * 1.7 + i) * dt * 0.4; if (y < 0) { y = 12; x = rand(-12, 12); z = rand(-12, 12); } }
+        else if (k === 'chalk') { y += Math.sin(t * 0.6 + i) * dt * 0.1; x += Math.sin(t * 0.3 + i) * dt * 0.2; if (y < 0.3) y = 3; }
         else if (k === 'rain') { y -= dt * (9 + (i % 4)); x += dt * 0.8; if (y < 0) { y = 12; x = rand(-14, 14); } }
         else if (k === 'rise') { y += dt * (0.6 + (i % 5) * 0.15); x += Math.sin(t * 2 + i) * dt * 0.15; if (y > 12) { y = 0; x = rand(-12, 12); z = rand(-12, 12); } }
         else if (k === 'embers') { y += dt * (0.8 + (i % 6) * 0.2); x += Math.sin(t * 1.3 + i) * dt * 0.5; z += Math.cos(t * 1.1 + i) * dt * 0.3; if (y > 11) { y = 0; x = rand(-13, 13); z = rand(-13, 13); } }

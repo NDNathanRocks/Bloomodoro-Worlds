@@ -6,7 +6,7 @@
 import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
 
-export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember'];
+export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember', 'beat', 'gym'];
 
 export const DEFAULT_SETTINGS = {
   focusMin: 25,
@@ -129,7 +129,7 @@ export class RoomCore {
       garden: this.garden,
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
-        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, tag: m.tag || '',
+        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, tag: m.tag || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '',
       })),
     };
   }
@@ -171,6 +171,7 @@ export class RoomCore {
     m.online = true;
     m.leftAt = 0;
     m.newbie = !!user.newbie;
+    m.pic = user.pic || null; m.picture = user.picture || ''; m.about = clean(user.about, 60);
     m.blocked = new Set(Array.isArray(user.blocked) ? user.blocked.slice(0, 300) : []);
     if (!this.allow.includes(m.id)) this.allow.push(m.id);
     if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, this.now() - m.awaySince); m.awaySince = 0; }

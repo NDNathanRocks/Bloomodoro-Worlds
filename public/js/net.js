@@ -148,6 +148,9 @@ class LiveConnection extends Emitter {
   tutorialDone() { this.socket?.emit('tutorialDone'); }
   friend(action, id) { this.socket?.emit('friend:' + action, id); }
   async friends() { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friends:get', null, (err, v) => r(err ? { friends: [], requests: [] } : v))); }
+  async saveProfile(data) { const d = await this.api('/api/profile', data); this.user = d.user; return d.user; }
+  async deleteAccount() { if (this.socket) { this.socket.io.opts.reconnection = false; this.socket.disconnect(); } await this.api('/api/account/delete', {}); this.signOut(); }
+  async friendCode(code) { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friend:code', code, (err, v) => r(err ? { error: 'Couldn’t reach the server. Try again.' } : v))); }
   async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return []; } }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
 

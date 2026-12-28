@@ -67,13 +67,21 @@ const google = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 async function userRecord(id, defaults = {}) {
   let u = await store.getUser(id);
-  if (!u) { u = { id, name: defaults.name || 'Friend', avatar: null, stats: emptyStats(), rooms: [], created: Date.now() }; store.putUser(u); }
+  if (!u || u.deleted) { u = { id, name: defaults.name || 'Friend', avatar: null, stats: emptyStats(), rooms: [], created: Date.now() }; store.putUser(u); }
   u.stats = { ...emptyStats(), ...u.stats };
   return u;
 }
 const level = u => levelFromXp(u.stats.xp || 0);
+const PIC_EMOJI = ['🌸', '🌱', '🍵', '🦊', '🐱', '🐻', '🐸', '🦉', '🌙', '⭐', '🔥', '🎧', '💪', '📚', '🎨', '🌈', '🍓', '☕'];
+const PIC_BG = ['#ffd9cc', '#ffe8a8', '#d8f0c8', '#cfe8ff', '#e6dcff', '#ffd6e8', '#2b2440', '#f6efe4'];
+const cleanPic = p => p?.kind === 'emoji' && PIC_EMOJI.includes(p.emoji) ? { kind: 'emoji', emoji: p.emoji, bg: PIC_BG.includes(p.bg) ? p.bg : PIC_BG[0] } : p?.kind === 'google' ? { kind: 'google' } : { kind: 'char' };
+const cleanPrivacy = p => ({ friendReq: ['everyone', 'shared', 'nobody'].includes(p?.friendReq) ? p.friendReq : 'everyone', showOnline: p?.showOnline !== false });
+// A short signed code for the add-me QR card: only the owner can hand it out.
+const friendCode = id => `${id}.${crypto.createHmac('sha256', SECRET).update('friend:' + id).digest('base64url').slice(0, 14)}`;
+const fromFriendCode = code => { const s = String(code || ''), i = s.lastIndexOf('.'); if (i < 1) return null; const id = s.slice(0, i); const good = friendCode(id); return good.length === s.length && crypto.timingSafeEqual(Buffer.from(good), Buffer.from(s)) ? id : null; };
+const photo = u => u.pic?.kind === 'google' && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(u.picture || '') ? u.picture : '';
 function publicUser(u) {
-  return { id: u.id, name: u.name, avatar: u.avatar, stats: u.stats, picture: u.picture || '', google: u.id.startsWith('g_'), rooms: (u.rooms || []).slice(-8), roomNames: u.roomNames || {} };
+  return { id: u.id, name: u.name, avatar: u.avatar, stats: u.stats, picture: u.picture || '', google: u.id.startsWith('g_'), rooms: (u.rooms || []).slice(-8), roomNames: u.roomNames || {}, pic: cleanPic(u.pic), about: u.about || '', privacy: cleanPrivacy(u.privacy), friendCode: friendCode(u.id) };
 }
 
 // ---------------------------------------------------------------- http
@@ -147,8 +155,8 @@ app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, r
 
 app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res) => {
   const prev = verify(req.body?.token);
-  // simple bot checks: a hidden field people never fill, and a form filled in impossibly fast
-  if (!prev && (req.body?.website || (req.body?.ms != null && +req.body.ms < 700))) return res.status(400).json({ error: 'Please try that again.' });
+  // simple bot check: a hidden field people never see, so only scripts fill it in
+  if (!prev && req.body?.website) return res.status(400).json({ error: 'Please try that again.' });
   if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
   const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
   const nm = moderate(String(req.body?.name || 'Friend').slice(0, 24), { where: 'name' });
@@ -160,10 +168,35 @@ app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res
   res.json({ token: prev ? req.body.token : sign({ id, kind: 'guest', iat: Date.now() }), user: publicUser(u) });
 }));
 
+// Profile and settings.
+app.post('/api/profile', limit('profile', 30, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  const b = req.body || {};
+  if (b.name != null) { const nm = moderate(String(b.name).slice(0, 24), { where: 'name' }); if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick another name.' }); u.name = nm.text; }
+  if (b.about != null) {
+    const raw = String(b.about).slice(0, 60).trim();
+    if (!raw) u.about = '';
+    else { const ab = moderate(raw, { where: 'about' }); if (!ab.ok) return res.status(400).json({ error: ab.reason || 'Please keep it kind.' }); u.about = ab.text; }
+  }
+  if (b.pic) u.pic = cleanPic(b.pic);
+  if (b.privacy) u.privacy = cleanPrivacy(b.privacy);
+  u.stats = { ...emptyStats(), ...u.stats };
+  store.putUser(u);
+  res.json({ user: publicUser(u) });
+}));
+// Delete everything we keep about you.
+app.post('/api/account/delete', limit('del', 5, 60 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
+  for (const id of u.friends || []) { const f = await store.getUser(id); if (f) { f.friends = (f.friends || []).filter(x => x !== u.id); store.putUser(f); } }
+  store.putUser({ id: u.id, deleted: true, name: 'Deleted', stats: emptyStats(), created: Date.now() });
+  for (const s of userSockets.get(u.id) || []) s.disconnect(true);
+  res.json({ ok: true });
+}));
+
 app.get('/api/me', wrap(async (req, res) => {
   const t = verify((req.get('authorization') || '').replace(/^Bearer /, ''));
   const u = t && await store.getUser(t.id);
-  if (!u) return res.status(401).json({ error: 'signed out' });
+  if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
   u.stats = { ...emptyStats(), ...u.stats };
   res.json({ user: publicUser(u) });
 }));
@@ -317,11 +350,12 @@ const where = new Map();       // userId -> roomId
 async function friendList(u) {
   const list = [];
   for (const id of u.friends || []) {
-    const f = await store.getUser(id); if (!f) continue;
-    const rid = where.get(id), r = rid && rooms.get(rid);
+    const f = await store.getUser(id); if (!f || f.deleted) continue;
+    const shows = cleanPrivacy(f.privacy).showOnline;
+    const rid = shows ? where.get(id) : '', r = rid && rooms.get(rid);
     const days = f.stats?.days || {}, wk = Date.now() - 7 * 86400000;
     const week = Object.entries(days).filter(([k]) => new Date(k + 'T12:00:00Z').getTime() > wk).reduce((a, [, v]) => a + v, 0);
-    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: userSockets.has(id), roomId: rid || '', roomName: r?.name || '' });
+    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), roomId: rid || '', roomName: r?.name || '', avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
   }
   const reqs = [];
   for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f) reqs.push({ id, name: f.name }); }
@@ -340,7 +374,7 @@ io.on('connection', async socket => {
   socket.on('disconnect', () => { const n = (ipSockets.get(ip) || 1) - 1; n > 0 ? ipSockets.set(ip, n) : ipSockets.delete(ip); });
   const auth = verify(socket.handshake.auth?.token);
   const user = auth && await store.getUser(auth.id);
-  if (!user) { socket.emit('fatal', 'Please sign in again.'); socket.disconnect(true); return; }
+  if (!user || user.deleted) { socket.emit('fatal', 'Please sign in again.'); socket.disconnect(true); return; }
   user.stats = { ...emptyStats(), ...user.stats };
   socket.data.userId = user.id;
   if ((userSockets.get(user.id)?.size || 0) >= 6) { socket.emit('fatal', 'You have Bloomodoro open in too many places. Close a tab and try again.'); socket.disconnect(true); return; }
@@ -386,7 +420,7 @@ io.on('connection', async socket => {
     user.roomNames = { ...(user.roomNames || {}), [r.id]: r.name };
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
-    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, newbie, blocked: user.blocked });
+    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '' });
     if (!m) { socket.leave(r.id); room = null; return ack({ error: 'You can’t join this world.' }); }
     socket.data.kickedFrom = null;
     m.tz = +opts.tz || 0;
@@ -444,7 +478,9 @@ io.on('connection', async socket => {
   on('friends:get', async (_, ack) => typeof ack === 'function' && ack(await friendList(user)));
   on('friend:add', async to => {
     if (limited() || !rate('friend:' + user.id, 20, 3600000)) return;
-    const t = await store.getUser(String(to).slice(0, 40)); if (!t || t.id === user.id || (t.blocked || []).includes(user.id)) return;
+    const t = await store.getUser(String(to).slice(0, 40)); if (!t || t.deleted || t.id === user.id || (t.blocked || []).includes(user.id)) return;
+    const pol = cleanPrivacy(t.privacy).friendReq;
+    if (pol === 'nobody' || (pol === 'shared' && !(t.rooms || []).some(r => (user.rooms || []).includes(r)))) return socket.emit('fx', { kind: 'denied', to: user.id, text: `${t.name} isn’t taking friend requests right now.`, at: Date.now() });
     user.friends ||= []; t.friendReqs ||= []; user.friendReqs ||= [];
     if (user.friends.includes(t.id)) return;
     if (user.friendReqs.includes(t.id)) { // they asked first: you're friends now
@@ -454,6 +490,21 @@ io.on('connection', async socket => {
     store.putUser(user); store.putUser(t);
     await sendFriends(user.id); await sendFriends(t.id);
     for (const s of userSockets.get(t.id) || []) s.emit('friendRequest', { from: user.id, name: user.name });
+  });
+  // scanning someone's QR card: you're friends straight away
+  on('friend:code', async (code, ack) => {
+    if (limited()) return;
+    const id = fromFriendCode(code); const f = id && await store.getUser(id);
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!f || f.deleted) return reply({ error: 'That friend code has expired.' });
+    if (f.id === user.id) return reply({ error: 'That’s your own code.' });
+    if ((f.blocked || []).includes(user.id)) return reply({ error: 'You can’t add this person.' });
+    user.friends = [...new Set([...(user.friends || []), f.id])]; f.friends = [...new Set([...(f.friends || []), user.id])];
+    user.friendReqs = (user.friendReqs || []).filter(x => x !== f.id); f.friendReqs = (f.friendReqs || []).filter(x => x !== user.id);
+    store.putUser(user); store.putUser(f);
+    await sendFriends(user.id); await sendFriends(f.id);
+    for (const s of userSockets.get(f.id) || []) s.emit('friendRequest', { from: user.id, name: user.name, added: true });
+    reply({ ok: true, name: f.name });
   });
   on('friend:accept', async from => {
     const f = await store.getUser(String(from)); if (!f || !(user.friendReqs || []).includes(f.id)) return;

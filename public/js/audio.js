@@ -169,7 +169,7 @@ export class Sound {
     const L = this.levels, th = this.forceTheme || this.theme;
     const fire = L.fire + L.ambience * (th === 'frost' ? 0.5 : th === 'ember' ? 0.8 : th === 'arcane' ? 0.25 : 0);
     if (fire > 0.02 && Math.random() < 0.55) this.crackle(fire);
-    if (th === 'meadow' && Math.random() < 0.05 * L.ambience * 2) this.bird();
+    if ((th === 'meadow' || th === 'gym') && Math.random() < 0.05 * L.ambience * 2) this.bird();
     if ((th === 'dunes' || th === 'tide' || th === 'arcane' || th === 'reef') && Math.random() < (th === 'arcane' ? 0.05 : 0.025) * L.ambience * 2) this.chime(0.05 * L.ambience, true);
     if (th === 'reef' && Math.random() < 0.12 * L.ambience) this.drip(0.6);
     if (L.rain > 0.05 && Math.random() < 0.5) this.drip(L.rain);

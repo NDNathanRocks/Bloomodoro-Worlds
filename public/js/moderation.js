@@ -97,9 +97,10 @@ export function moderate(text, { where = 'chat', open = false } = {}) {
     if (URL_RE.test(s) || EMAIL_RE.test(s)) return { ok: false, text: '', reason: 'Names can’t include links or emails.' };
     return { ok: true, text: s };
   }
-  if (open || where === 'board') {
-    if (URL_RE.test(s)) return { ok: false, text: '', reason: 'Links are off in community worlds, to keep them safe.' };
-    if (EMAIL_RE.test(s) || PHONE_RE.test(s) || HANDLE_RE.test(s)) return { ok: false, text: '', reason: 'Keep emails, numbers and social handles out of community worlds.' };
+  if (open || where === 'board' || where === 'about') {
+    const mine = where === 'about';
+    if (URL_RE.test(s)) return { ok: false, text: '', reason: mine ? 'Links can’t go in your profile, to keep everyone safe.' : 'Links are off in community worlds, to keep them safe.' };
+    if (EMAIL_RE.test(s) || PHONE_RE.test(s) || HANDLE_RE.test(s)) return { ok: false, text: '', reason: mine ? 'Keep emails, numbers and social handles out of your profile.' : 'Keep emails, numbers and social handles out of community worlds.' };
   }
   if (INSULT_RE.test(deLeet(s).replace(/[’']/g, "'"))) return { ok: false, text: '', reason: 'That reads as a put-down. Please keep it kind.' };
   // shouting: mostly capitals in a longer message

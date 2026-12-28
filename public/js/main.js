@@ -1,6 +1,7 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, store } from './net.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
+import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
 import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, xpForLevel, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, TAGS, questState, QUEST_XP, QUEST_BONUS } from './progression.js';
 
@@ -68,6 +69,7 @@ async function boot() {
   conn = await createConnection();
   wireConnection();
   wireRoomUI();
+  applyCalm();
   if ('serviceWorker' in navigator && conn.mode === 'live') navigator.serviceWorker.register('sw.js').catch(() => {});
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
   await conn.restore();
@@ -75,6 +77,8 @@ async function boot() {
   $('loading').classList.add('gone');
   if (world instanceof FlatWorld) toast('This browser can’t show the 3D world, so you’re seeing the simple view. Everything else works.');
   const invited = roomFromUrl();
+  pendingFriend = new URLSearchParams(location.search).get('friend') || '';
+  if (pendingFriend) history.replaceState(null, '', location.pathname);
   if (conn.user && invited) return enterRoom(invited);
   showWelcome(invited);
 }
@@ -178,12 +182,15 @@ function showLobby(invited) {
   if (invited) return enterRoom(invited);
   $('signin').hidden = true; $('lobby').hidden = false;
   const lv = myLevel();
-  $('helloLine').innerHTML = `${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
+  $('helloLine').innerHTML = `<button class="helloPic" id="helloPic" aria-label="Profile and settings">${picHtml(myPicData(), 34)}</button>${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
+  $('helloPic').onclick = () => openSettings();
+  if (pendingFriend) { const code = pendingFriend; pendingFriend = ''; conn.friendCode(code).then(r => { if (r?.ok) { toast(`You and ${r.name} are friends now 🌱`, 'warm'); confetti(80); loadFriends(); } else if (r?.error) toast(r.error); }); }
   const st = streak(myStats);
   $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}<em>${lv.into} / ${lv.need} XP</em></span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>${st ? `<span class="streakChip">🔥 ${st}-day streak${st >= (myStats.best || 0) && st > 1 ? ' · your best yet' : ''}</span>` : ''}`;
   $('signOut').onclick = () => { conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); };
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
+  $('settings1').onclick = () => openSettings();
   let pick = 'meadow';
   const renderWorlds = () => {
     $('worldPick').innerHTML = THEMES.map(t => `<button type="button" class="world w-${t}" data-t="${t}" aria-pressed="${t === pick}">${THEME_INFO[t].label}</button>`).join('');
@@ -245,7 +252,7 @@ function wireConnection() {
   conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); if (!$('lobby').hidden) renderQuests(); });
   conn.on('progress', p => onProgress(p));
   conn.on('friends', f => { friendsData = f; renderFriends(); });
-  conn.on('friendRequest', f => toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
+  conn.on('friendRequest', f => f.added ? (toast(`${f.name} scanned your code. You’re friends now 🌱`, 'warm'), loadFriends()) : toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
   conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
@@ -263,7 +270,7 @@ function applyState(s) {
   $('roomTitle').textContent = s.name;
   $('roomWorld').textContent = `${THEME_INFO[s.theme].label} · ${dur(s.garden.totalMin)} grown`;
   const online = s.members.filter(m => m.online);
-  $('faces').innerHTML = online.slice(0, 5).map(m => `<button class="face" data-id="${esc(m.id)}" data-status="${esc(m.status)}" style="background:${esc(m.avatar.color)}" title="${esc(m.name)}">${esc((m.name[0] || '?').toUpperCase())}</button>`).join('') + (online.length > 5 ? `<span class="face more">+${online.length - 5}</span>` : '');
+  $('faces').innerHTML = online.slice(0, 5).map(m => `<button class="face hasPic" data-id="${esc(m.id)}" data-status="${esc(m.status)}" title="${esc(m.name)}">${picHtml(m, 30)}</button>`).join('') + (online.length > 5 ? `<span class="face more">+${online.length - 5}</span>` : '');
   $('faces').querySelectorAll('[data-id]').forEach(b => b.onclick = () => openMember(b.dataset.id));
   $('boardBtn').hidden = !(s.official || s.isPublic);
   if (!$('boardPanel').hidden) renderBoard();
@@ -740,9 +747,115 @@ async function invite() {
   if (!state) return;
   const url = inviteLink(state.id);
   if (conn.mode === 'demo') return dialog(`<h2>Invite friends</h2><p>In the preview your friends are pretend. Once ${APP} is online, this shares a link like this one, and anyone who opens it joins your garden:</p><input readonly value="${esc(url)}"><div class="dlgFoot"><button class="btn primary">Got it</button></div>`);
-  if (navigator.share) { try { await navigator.share({ title: 'Focus with me', text: `Come focus with me in ${state.name} 🌱`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  try { await navigator.clipboard.writeText(url); toast('Invite link copied. Send it to a friend.'); }
-  catch { dialog(`<h2>Invite friends</h2><p>Send this link to anyone you want to focus with:</p><input readonly value="${esc(url)}" onfocus="this.select()"><div class="dlgFoot"><button class="btn primary">Done</button></div>`); }
+  const card = await worldCard();
+  dialog(`<h2>Invite friends</h2><p>Have them scan the code with their phone camera, or send the link.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="QR code to join ${esc(state.name)}">
+    <div class="copyRow"><input readonly value="${esc(url)}" id="invUrl"><button class="btn" type="button" id="invCopy">Copy</button></div>
+    <div class="dlgFoot"><button class="btn" type="button" id="invShare">Share the card</button><button class="btn primary">Done</button></div>`, b => {
+    b.querySelector('#invCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied.'); } catch { b.querySelector('#invUrl').select(); } };
+    b.querySelector('#invShare').onclick = async () => { const r = await shareCanvas(card, `${state.name.replace(/[^\w ]+/g, '').trim() || 'world'} invite.png`, `Come focus with me in ${state.name} 🌱`, url); if (r === 'saved') toast('Saved the card to your downloads.'); };
+  });
+}
+
+// ------------------------------------------------------- profile, settings, QR cards
+let pendingFriend = '';
+const myPicData = () => ({ name: profile.name || conn.user?.name || '', avatar: profile.avatar, pic: conn.user?.pic, picture: conn.user?.picture });
+const THEME_EMBLEM = { meadow: '🌸', frost: '❄️', dunes: '🌙', tide: '🐚', neon: '🌆', reef: '🐠', arcane: '🔮', ember: '🌋', beat: '🎧', gym: '💪' };
+const THEME_COL = { meadow: ['#f39fb0', '#a7c98d'], frost: ['#7a83c8', '#d8e2f0'], dunes: ['#d98670', '#f4b98a'], tide: ['#3f9fc6', '#bff0ea'], neon: ['#b04fd8', '#7af5ff'], reef: ['#1f8fb0', '#ffb0a0'], arcane: ['#7a5cc8', '#e4d8ff'], ember: ['#d8502a', '#ffb347'], beat: ['#d8408e', '#ffd34d'], gym: ['#e0833a', '#7fb3e8'] };
+async function worldCard() {
+  const [c, a] = THEME_COL[state.theme] || THEME_COL.meadow;
+  return qrCard({ url: inviteLink(state.id), title: state.name, sub: `Come focus with me in ${THEME_INFO[state.theme]?.label || 'Bloomodoro'}`, color: c, accent: a, emblem: THEME_EMBLEM[state.theme] || '🌸' });
+}
+async function openMyQR() {
+  if (conn.mode !== 'live' || !conn.user?.friendCode) return toast('Friend codes work in the live app.');
+  const url = `${location.origin}/?friend=${encodeURIComponent(conn.user.friendCode)}`;
+  const me = myPicData();
+  const card = await qrCard({ url, title: `Be friends with ${me.name}`, sub: 'Scan to add me on Bloomodoro', color: profile.avatar?.color || '#c8674a', accent: profile.avatar?.accent || '#f3b6a0', person: me });
+  dialog(`<h2>Your friend code</h2><p>When a friend scans this with their phone camera, you’re friends straight away. Only share it with people you know.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="Your friend QR code">
+    <div class="dlgFoot"><button class="btn" type="button" id="qrShare">Share or save</button><button class="btn primary">Done</button></div>`, b => {
+    b.querySelector('#qrShare').onclick = async () => { const r = await shareCanvas(card, 'bloomodoro-friend-code.png', 'Add me on Bloomodoro 🌱', url); if (r === 'saved') toast('Saved the card to your downloads.'); };
+  });
+}
+function openSettings(tab = 'profile') {
+  if (!conn.user) return;
+  const u = conn.user;
+  let pic = { ...(u.pic || { kind: 'char' }) }, name = profile.name || u.name, about = u.about || '';
+  const priv = { friendReq: 'everyone', showOnline: true, ...(u.privacy || {}) };
+  const tabs = [['profile', 'Profile'], ['focus', 'Focus'], ['sound', 'Sound'], ['privacy', 'Privacy'], ['account', 'Account']];
+  const lv = myLevel();
+  const toggle = (id, on, label) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
+  const body = () => {
+    if (tab === 'profile') return `<div class="profHead">${picHtml({ avatar: profile.avatar, pic, picture: u.picture }, 84)}<div><b>${esc(name)}</b><span class="fine">Level ${lv.level} · ${esc(lv.title)}</span></div></div>
+      <div class="field">Picture<div class="picPick">
+        <button type="button" class="picOpt" data-kind="char" aria-pressed="${pic.kind === 'char'}">${picHtml({ avatar: profile.avatar, pic: { kind: 'char' } }, 44)}<small>My character</small></button>
+        ${u.picture ? `<button type="button" class="picOpt" data-kind="google" aria-pressed="${pic.kind === 'google'}">${picHtml({ pic: { kind: 'google' }, picture: u.picture }, 44)}<small>Google photo</small></button>` : ''}
+        ${PIC_EMOJI.map(e => `<button type="button" class="picOpt em" data-emoji="${e}" aria-pressed="${pic.kind === 'emoji' && pic.emoji === e}">${picHtml({ pic: { kind: 'emoji', emoji: e, bg: pic.bg || PIC_BG[0] } }, 44)}</button>`).join('')}
+      </div></div>
+      ${pic.kind === 'emoji' ? `<div class="field">Sticker colour<div class="swatches">${PIC_BG.map(c => `<button type="button" class="sw" data-bg="${c}" style="background:${c}" aria-pressed="${c === pic.bg}" aria-label="Background colour"></button>`).join('')}</div></div>` : ''}
+      <label class="field">Name<input id="stName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
+      <label class="field">About you <span class="fine">(optional, everyone in your worlds can see it)</span><input id="stAbout" maxlength="60" value="${esc(about)}" placeholder="Studying for finals, one bloom at a time"></label>
+      <div class="row wrap"><button type="button" class="btn" id="stAvatar">Dress up my character</button><button type="button" class="btn" id="stQr">▦ My friend code</button></div>`;
+    if (tab === 'focus') return `<div class="field">Focus level<div class="chips">${FOCUS_LEVELS.map(([k, i, l]) => `<button type="button" class="chip" data-lv="${k}" aria-pressed="${k === focusLevel}">${i} ${l}</button>`).join('')}</div></div>
+      <p class="fine">${esc(FOCUS_LEVELS.find(x => x[0] === focusLevel)[3])}</p>
+      <div class="field">Usual focus tag<div class="chips">${TAGS.map(t => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${t.id === myTag}">${t.icon} ${esc(t.label)}</button>`).join('')}</div></div>
+      <div class="field">Daily goal<div class="chips">${[50, 100, 150, 200].map(g => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === (myStats.goal || 100)}">${g} min</button>`).join('')}</div></div>
+      ${toggle('stCalm', store.get('fg.calm') === 'on', 'Calmer visuals (fewer effects, easier on older phones)')}`;
+    if (tab === 'sound') return `${toggle('stSound', sound.on, 'Sounds on')}
+      ${toggle('stPocket', (store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on', 'Keep playing when my screen is off')}
+      ${toggle('stLock', store.get('fg.lock') !== 'off', 'Show the timer on my lock screen')}
+      ${'Notification' in window ? toggle('stNotify', store.get('fg.notify') === 'on', 'Alert me when someone nudges me') : ''}
+      <button type="button" class="btn" id="stMoods">Pick a sound mood</button>`;
+    if (tab === 'privacy') return `<div class="field">Who can send you friend requests<div class="chips">${[['everyone', 'Anyone'], ['shared', 'People in my worlds'], ['nobody', 'Nobody']].map(([k, l]) => `<button type="button" class="chip" data-fr="${k}" aria-pressed="${k === priv.friendReq}">${l}</button>`).join('')}</div></div>
+      <p class="fine">Anyone you show your friend code to can still add you.</p>
+      ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
+      <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
+    return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. Sign in with Google on the start screen to keep your progress on any device.'}</p>
+      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button><a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
+      <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
+  };
+  const html = () => `<div class="settings"><h2>Profile and settings</h2><div class="avTabs stTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="stBody">${body()}</div>
+    <div class="dlgFoot"><button class="btn" value="no">Close</button>${tab === 'profile' || tab === 'privacy' ? '<button class="btn primary" type="button" id="stSave">Save</button>' : ''}</div></div>`;
+  const save = async () => {
+    try {
+      const user = await conn.saveProfile({ name, about, pic, privacy: priv });
+      profile.name = user.name; saveProfile();
+      if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: user.name });
+      toast('Saved.'); dlg.close(); if (!$('lobby').hidden) showLobby();
+    } catch (e) { toast(e.message); }
+  };
+  const wire = b => {
+    b.querySelectorAll('[data-tab]').forEach(x => x.onclick = () => { capture(b); tab = x.dataset.tab; $('dlgBody').innerHTML = html(); wire($('dlgBody')); });
+    b.querySelectorAll('[data-kind]').forEach(x => x.onclick = () => { capture(b); pic = { kind: x.dataset.kind }; rerender(); });
+    b.querySelectorAll('[data-emoji]').forEach(x => x.onclick = () => { capture(b); pic = { kind: 'emoji', emoji: x.dataset.emoji, bg: pic.bg || PIC_BG[0] }; rerender(); });
+    b.querySelectorAll('[data-bg]').forEach(x => x.onclick = () => { capture(b); pic = { ...pic, bg: x.dataset.bg }; rerender(); });
+    b.querySelector('#stAvatar')?.addEventListener('click', () => openAvatar());
+    b.querySelector('#stQr')?.addEventListener('click', openMyQR);
+    b.querySelectorAll('[data-lv]').forEach(x => x.onclick = () => { setFocusLevel(x.dataset.lv); rerender(); });
+    b.querySelectorAll('[data-tag]').forEach(x => x.onclick = () => { setTag(x.dataset.tag === myTag ? '' : x.dataset.tag); rerender(); });
+    b.querySelectorAll('[data-g]').forEach(x => x.onclick = () => { conn.setGoal(+x.dataset.g); myStats.goal = +x.dataset.g; renderLevel(); rerender(); });
+    b.querySelector('#stCalm')?.addEventListener('change', e => { store.set('fg.calm', e.target.checked ? 'on' : 'off'); applyCalm(); });
+    b.querySelector('#stSound')?.addEventListener('change', e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); syncPocket(); });
+    b.querySelector('#stPocket')?.addEventListener('change', e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); });
+    b.querySelector('#stLock')?.addEventListener('change', e => store.set('fg.lock', e.target.checked ? 'on' : 'off'));
+    b.querySelector('#stNotify')?.addEventListener('change', async e => { if (e.target.checked) { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); if (p !== 'granted') { e.target.checked = false; toast('Alerts are blocked in this browser’s settings.'); } } else store.set('fg.notify', 'off'); });
+    b.querySelector('#stMoods')?.addEventListener('click', openSound);
+    b.querySelectorAll('[data-fr]').forEach(x => x.onclick = () => { priv.friendReq = x.dataset.fr; rerender(); });
+    b.querySelector('#stOnline')?.addEventListener('change', e => (priv.showOnline = e.target.checked));
+    b.querySelector('#stSafety')?.addEventListener('click', () => state ? openSafety() : toast('Open a world to see who you’ve blocked there.'));
+    b.querySelector('#stInstall')?.addEventListener('click', openInstall);
+    b.querySelector('#stOut')?.addEventListener('click', () => { dlg.close(); if (state) $('leaveBtn').click(); conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); });
+    b.querySelector('#stDelete')?.addEventListener('click', () => confirmDlg('Delete your account?', 'This removes your name, character, stats, friends and settings for good. Worlds you planted stay for the people in them.', 'Delete for good', async () => {
+      try { await conn.deleteAccount(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); if (state) $('leaveBtn').click(); showWelcome(); toast('Your account is deleted.'); } catch (e) { toast(e.message); }
+    }));
+    b.querySelector('#stSave')?.addEventListener('click', () => { capture(b); save(); });
+  };
+  const capture = b => { const n = b.querySelector('#stName'), a = b.querySelector('#stAbout'); if (n) name = n.value.trim() || name; if (a) about = a.value.trim(); };
+  const rerender = () => { $('dlgBody').innerHTML = html(); wire($('dlgBody')); };
+  dialog(html(), wire);
+}
+function applyCalm() {
+  const on = store.get('fg.calm') === 'on';
+  document.body.classList.toggle('calm', on);
+  world.setCalm?.(on);
 }
 
 // --------------------------------------------------------------- dialogs
@@ -766,16 +879,17 @@ function openMember(id) {
   const isMe = id === me;
   const st = { focusing: 'Focusing', break: 'On a break', here: 'Hanging out', away: 'Stepped away' }[m.status] || 'Here';
   const pet = COSMETICS.pet.find(p => p.id === m.avatar.pet && p.id !== 'none');
-  dialog(`<div class="member"><span class="face" style="background:${esc(m.avatar.color)}">${esc((m.name[0] || '?').toUpperCase())}</span><div><h2>${esc(m.name)}${isMe ? ' (you)' : ''}</h2><p style="margin:0">Level ${m.level || 1} · ${m.online ? st : 'Reconnecting'} · ${m.todayMin || 0} min today</p></div></div>
+  dialog(`<div class="member">${picHtml(m, 56)}<div><h2>${esc(m.name)}${isMe ? ' (you)' : ''}</h2><p style="margin:0">Level ${m.level || 1} · ${m.online ? st : 'Reconnecting'} · ${m.todayMin || 0} min today</p>${m.about && !isMuted(id) ? `<p class="about">${esc(m.about)}</p>` : ''}</div></div>
     ${m.intent ? `<p class="intentQuote">Working on: “${esc(m.intent)}”</p>` : ''}${pet ? `<p class="fine">Walking with ${esc(pet.label)}</p>` : ''}
     ${isMe ? `<div class="field">Your mood<div class="chips">${MOODS.map(x => `<button type="button" class="chip" data-m="${x}" aria-pressed="${x === (m.mood || '')}">${x || 'None'}</button>`).join('')}</div></div>
-      <div class="dlgFoot"><button class="btn" type="button" id="dressBtn">Dress up</button><button class="btn primary">Done</button></div>`
+      <div class="dlgFoot"><button class="btn" type="button" id="myProfile">Profile</button><button class="btn" type="button" id="dressBtn">Dress up</button><button class="btn primary">Done</button></div>`
     : `<div class="dlgFoot" style="justify-content:stretch"><button type="button" class="btn primary" id="nudgeBtn">Nudge to focus</button><button type="button" class="btn" id="hfBtn">High five</button><button type="button" class="btn" id="loveBtn">Send 💛</button></div>
       <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}</div>
       <div class="safeRow"><button type="button" class="btn ghost small" id="muteBtn">${isMuted(id) ? 'Unblock' : 'Block'}</button><button type="button" class="btn ghost small" id="reportBtn">Report</button>${state.hostId === me && !state.official ? '<button type="button" class="btn ghost small danger" id="kickBtn">Remove</button>' : ''}</div>`}`, b => {
     if (isMe) {
       b.querySelectorAll('[data-m]').forEach(c => c.onclick = () => { conn.act({ type: 'mood', mood: c.dataset.m }); dlg.close(); });
       b.querySelector('#dressBtn').onclick = () => openAvatar();
+      b.querySelector('#myProfile').onclick = () => openSettings();
     } else {
       b.querySelector('#nudgeBtn').onclick = () => { conn.act({ type: 'nudge', to: id }); dlg.close(); };
       b.querySelector('#hfBtn').onclick = () => { conn.act({ type: 'highfive', to: id }); dlg.close(); };
@@ -1140,15 +1254,17 @@ async function loadFriends() { try { friendsData = await conn.friends(); } catch
 function renderFriends() {
   const box = $('friendsBox'); if (!box || $('lobby').hidden) return;
   const { friends, requests } = friendsData;
-  if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Tap someone’s name in a world to add them as a friend. You’ll see when they’re online and can hop into their world.</p>`; return; }
+  const qrBtn = `<button class="btn small qrBtn" type="button" id="myQrBtn">▦ My friend code</button>`;
+  if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Show your friend code to someone and have them scan it with their phone camera, or tap someone’s name in a world to add them.</p>${qrBtn}`; $('myQrBtn').onclick = openMyQR; return; }
   const wk = Date.now() - 7 * 86400000;
   const myWeek = Math.round(Object.entries(myStats.days || {}).filter(([k]) => new Date(k + 'T12:00:00').getTime() > wk).reduce((a, [, v]) => a + v, 0));
-  const board = [...friends.map(f => ({ name: f.name, color: f.color, week: f.week || 0, streak: f.streak || 0 })), { name: 'You', color: profile.avatar?.color || '#f2a65a', week: myWeek, streak: streak(myStats), me: true }].sort((a, b) => b.week - a.week).slice(0, 6);
+  const board = [...friends.map(f => ({ ...f, week: f.week || 0, streak: f.streak || 0 })), { ...myPicData(), name: 'You', week: myWeek, streak: streak(myStats), me: true }].sort((a, b) => b.week - a.week).slice(0, 6);
   const hm = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
   box.innerHTML = `<h2>Friends</h2>
-    ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span><span class="face" style="background:${esc(r.color)}">${esc((r.name[0] || '?').toUpperCase())}</span><b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
+    ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${picHtml(r, 26)}<b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
     ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
-    ${friends.sort((a, b) => b.online - a.online).map(f => `<div class="friend"><span class="face" style="background:${esc(f.color)}">${esc((f.name[0] || '?').toUpperCase())}</span><div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online') : 'Away'} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small" data-join="${esc(f.roomId)}">Join</button>` : ''}</div>`).join('')}`;
+    ${friends.sort((a, b) => b.online - a.online).map(f => `<div class="friend">${picHtml(f, 36)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online') : 'Away'} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small" data-join="${esc(f.roomId)}">Join</button>` : ''}</div>`).join('')}`;
+  box.insertAdjacentHTML('beforeend', qrBtn); $('myQrBtn').onclick = openMyQR;
   box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
   box.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => conn.friend('decline', b.dataset.dec));
   box.querySelectorAll('[data-join]').forEach(b => b.onclick = () => enterRoom(b.dataset.join));
@@ -1291,6 +1407,7 @@ function openMenu() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   dialog(`<h2>${esc(state.name)}</h2><p>${esc(THEME_INFO[state.theme].label)} · ${state.garden.plants.length} plants · ${dur(state.garden.totalMin)} grown together</p>
     <div class="menuList">
+      <button type="button" class="btn" id="mSettings">Profile and settings</button>
       <button type="button" class="btn" id="mAvatar">Your character and pet</button>
       <button type="button" class="btn" id="mJourney">Your journey and stats</button>
       ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mWorld">Move to another world</button>' : ''}
@@ -1304,6 +1421,7 @@ function openMenu() {
       ${!standalone ? `<button type="button" class="btn" id="mInstall">Add to Home Screen</button>` : ''}
     </div><div class="dlgFoot"><button class="btn primary">Close</button></div>`, b => {
     b.querySelector('#mAvatar').onclick = () => openAvatar();
+    b.querySelector('#mSettings').onclick = () => openSettings();
     b.querySelector('#mSafety').onclick = openSafety;
     b.querySelector('#mJourney').onclick = openJourney;
     b.querySelector('#mWorld')?.addEventListener('click', openWorlds);

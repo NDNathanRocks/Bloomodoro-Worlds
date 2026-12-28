@@ -126,6 +126,8 @@ input:not([type=range]):not([type=checkbox]):focus { border-color: rgba(200, 103
 .w-reef { --thumb: radial-gradient(circle at 30% 72%, #ff9e7a 0 7%, transparent 8%), radial-gradient(circle at 66% 70%, #ff7aa8 0 6%, transparent 7%), linear-gradient(170deg, #4fc2d6, #0f6f8a 52%, #e6d3a3 53%, #c8b07c); }
 .w-arcane { --thumb: radial-gradient(circle at 72% 24%, #fff4d6 0 7%, transparent 8%), radial-gradient(circle at 76% 21%, #3a2a5a 0 6%, transparent 7%), linear-gradient(170deg, #4a3370, #24183f 52%, #4b6447 53%, #3a5036); }
 .w-ember { --thumb: radial-gradient(circle at 50% 74%, #ffb347 0 6%, transparent 7%), linear-gradient(170deg, #6a1a0c, #2b0a0a 52%, #2e2422 53%, #ff5a1f 54%, #2e2422 56%); }
+.w-beat { --thumb: radial-gradient(circle at 50% 26%, #e9ecf5 0 8%, transparent 9%), repeating-linear-gradient(90deg, #ff4fa3 0 6%, #7af5ff 6% 12%, #ffd34d 12% 18%, #b48cff 18% 24%) 0 72% / 100% 8% no-repeat, linear-gradient(170deg, #ff8a6a, #b0407e 52%, #4a4a5c 53%, #33334a); }
+.w-gym { --thumb: radial-gradient(circle at 72% 30%, #fff1c8 0 9%, transparent 10%), radial-gradient(ellipse at 50% 76%, transparent 0 30%, #c4553d 31% 37%, transparent 38%), linear-gradient(170deg, #ffe3b3, #ffb36b 52%, #3d4a52 53%, #2e383f); }
 .w-tide { --thumb: radial-gradient(circle at 50% 70%, #f2e2b4 0 14%, transparent 15%), linear-gradient(170deg, #a7e3e0, #66bccb 52%, #3f8fc4 53%, #2f74a8); }
 .toggle { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 14px; color: var(--ink-2); margin: 4px 0 14px; cursor: pointer; }
 .toggle input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
@@ -685,3 +687,31 @@ body.fsOn header.top, body.fsOn .bottom, body.fsOn .tags, body.fsOn .walkHint, b
 .fsCheck h2 { margin: 4px 0; }
 .fsCheck p { color: var(--ink-2); margin: 0 0 14px; }
 .fsCheckIcon { font-size: 34px; }
+
+/* pictures, profile and settings, QR cards */
+.pic { width: var(--s); height: var(--s); border-radius: 50%; overflow: hidden; display: inline-grid; place-items: center; flex: none; line-height: 1; }
+.pic svg, .pic img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.face.hasPic { background: var(--paper) !important; padding: 0; overflow: hidden; }
+.face.hasPic .pic { width: 100%; height: 100%; }
+.member .pic { box-shadow: 0 0 0 3px var(--paper), var(--shadow-sm); }
+.member .about { margin: 6px 0 0 !important; font-size: 13.5px; color: var(--ink-2); font-style: italic; }
+.lRow .pic, .friend .pic { box-shadow: 0 0 0 2px var(--paper); }
+.helloPic { border: 0; background: none; padding: 0; margin-right: 8px; vertical-align: middle; cursor: pointer; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper), var(--shadow-sm); transition: transform .2s var(--spring); }
+.helloPic:hover { transform: scale(1.06); }
+.qrBtn { margin-top: 8px; }
+.stTabs { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; margin: 4px 0 14px; }
+.stTabs button { font-size: 12px; padding: 7px 2px; }
+.settings .field { margin-bottom: 12px; }
+.settings .toggle { margin: 8px 0; }
+.profHead { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.profHead .pic { box-shadow: 0 0 0 3px var(--paper), var(--shadow); }
+.profHead b { display: block; font: 600 20px var(--serif); }
+.picPick { display: flex; flex-wrap: wrap; gap: 6px; }
+.picOpt { border: 2px solid transparent; background: transparent; border-radius: 16px; padding: 3px; cursor: pointer; display: grid; justify-items: center; gap: 2px; transition: border-color .2s, transform .2s var(--spring); }
+.picOpt small { font-size: 10.5px; color: var(--soft); }
+.picOpt:active { transform: scale(.94); }
+.picOpt[aria-pressed=true] { border-color: var(--accent); }
+.qrImg { width: min(100%, 340px); display: block; margin: 8px auto 12px; border-radius: 22px; box-shadow: var(--shadow); }
+.copyRow { display: flex; gap: 6px; }
+.copyRow input { flex: 1; min-width: 0; font-size: 13px !important; }
+body.calm *, body.calm *::before, body.calm *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
