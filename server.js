@@ -90,7 +90,7 @@ app.get('/api/me', wrap(async (req, res) => {
 
 app.get('/healthz', (req, res) => res.send('ok'));
 app.get(/^\/r\/([A-Za-z0-9]{4,12})$/, (req, res) => res.redirect(302, '/?room=' + req.params[0].toLowerCase()));
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(sw\.js|\.html|\.js)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
 
 // ---------------------------------------------------------------- rooms
 const server = createServer(app);
