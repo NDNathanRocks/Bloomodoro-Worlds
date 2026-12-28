@@ -920,7 +920,7 @@ export class World {
       if (moved < 8 && performance.now() - down.t < 450) this.tap(e);
       down = null;
     });
-    addEventListener('keydown', e => { if (e.target.closest('input,textarea,select')) return; const k = e.key.toLowerCase(); if ('wasd'.includes(k) || k.startsWith('arrow')) { this.keys.add(k); this.followId = this.me; e.preventDefault(); } });
+    addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select') || document.body.classList.contains('arcOn')) return; const k = e.key.toLowerCase(); if ('wasd'.includes(k) || k.startsWith('arrow')) { this.keys.add(k); this.followId = this.me; e.preventDefault(); } });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     addEventListener('blur', () => this.keys.clear());
   }

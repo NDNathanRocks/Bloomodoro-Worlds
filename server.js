@@ -298,6 +298,16 @@ async function getRoom(id, create = null) {
     else if (type === 'move') io.to(id).emit('move', data);
     else if (type === 'kick') for (const s of socketsOf(id, data.id)) { s.emit('kicked', { text: data.text }); s.leave(id); s.data.kickedFrom = id; }
     else if (type === 'focusDone') creditFocus(room, data).catch(e => console.error('credit', e));
+    else if (type === 'arcadeDone') (async () => {
+      for (const uid of data.players) {
+        const u = await store.getUser(uid); if (!u || u.deleted) continue;
+        u.stats = { ...emptyStats(), ...u.stats };
+        const day = localTime(room.members.get(uid)?.tz).toISOString().slice(0, 10), from = level(u);
+        bumpDaily(u.stats, day, 'games');
+        const q = claimQuests(u.stats, uid, day); store.putUser(u);
+        if (q.fresh.length) for (const s of socketsOf(id, uid)) { s.emit('stats', u.stats); s.emit('progress', { fromLevel: from, toLevel: level(u), newBadges: [], unlocks: [], quests: q }); }
+      }
+    })().catch(e => console.error('arcade', e));
   });
   if (!saved) store.putRoom(room.save());
   rooms.set(id, room);

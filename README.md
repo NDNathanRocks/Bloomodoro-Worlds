@@ -108,3 +108,12 @@ around a minute. Live rooms keep it awake while people are focusing.
 - **Daily quests**, **focus tags** ("where your time goes"), a **friends weekly leaderboard**, a **streak chip** and a **breathing exercise** on breaks.
 - **Social bar**: React (emoji in Cheer, Kind, Calm and Feels groups plus Recent), Emote (your character acts it out), Thought (a bubble with quick ideas) and Aim (your goal and tag for the round, and what everyone else is working on).
 - **Safety**: rate limits per network, bot checks on sign-up, socket origin checks and connection caps, longer world codes and cut-offs for code guessing, strict security headers (CSP, no framing, HSTS), reserved names, put-down and threat detection, look-alike letter tricks caught, slow mode for brand-new players in open worlds, block, report (several reports remove someone for an hour), host remove or ban, and locked worlds.
+
+## v6: more worlds, profiles, QR codes and break games
+
+- **Ten worlds**: Blossom Meadow, Frost Hollow, Dune Moon, Tide Atoll, plus Neon Heights (a cyberpunk city where focus builds towers and tech), Coral Deep (an underwater reef with fish schools and jellyfish), Moonspell Academy (floating candles, books and potions), Cinder Peaks (flowing magma), Beat Block (a block party with a stage, disco ball and equaliser) and Iron Grove (an open-air gym with a running track). Each has its own growing "plants", landmarks and sounds; in Beat Block characters dance and sing while focusing, in Iron Grove they lift, jog and squat.
+- **Focus levels**: Gentle, Steady (a stay-awake focus screen that dims a little, and a check-in after 30 minutes with no taps, then a pause) and Strict (also: away more than 30 seconds at a time wilts the round).
+- **Your worlds**: every world you've planted or joined, with its growth stage, plants and next landmark.
+- **Profile and settings**: a picture (your character's face, an emoji sticker or your Google photo; no uploads), name, a short "about you", focus defaults, sound, privacy (who can send friend requests, whether friends see you online) and account (sign out, delete my account).
+- **QR cards**: a cute friend code (scan it and you're friends straight away) and a world invite card.
+- **Break games**: opt in during a break and play short, seeded games with everyone who's in: Petal Flap, Maze Dash, Pair Up, Petal Catch and Four in a Row, plus Reel It In (reef and tide), Power Up (neon), Beat Tap (Beat Block) and Rep Rush (Iron Grove). Live scores, a team total and a winner each round; a daily quest for playing.

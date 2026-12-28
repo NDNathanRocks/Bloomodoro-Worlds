@@ -98,6 +98,7 @@ export const QUESTS = [
   { id: 'morning', label: 'Finish a round before noon', goal: 1, of: d => d.morning },
   { id: 'kind', label: 'Send 3 high fives, cheers or hearts', goal: 3, of: d => d.social },
   { id: 'tagged', label: 'Tag what you focus on, twice', goal: 2, of: d => d.tagged },
+  { id: 'game', label: 'Play a break game', goal: 1, of: d => d.games },
 ];
 export const QUEST_XP = 10, QUEST_BONUS = 20;
 const hash = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -107,7 +108,7 @@ export function questsFor(uid, day) {
   while (out.length < 3) { const i = h % pool.length; out.push(pool.splice(i, 1)[0]); h = hash(String(h)); }
   return out;
 }
-export function dailyOf(stats, day) { return { rounds: 0, together: 0, strict: 0, morning: 0, social: 0, tagged: 0, ...(stats.daily?.[day] || {}), min: stats.days?.[day] || 0 }; }
+export function dailyOf(stats, day) { return { rounds: 0, together: 0, strict: 0, morning: 0, social: 0, tagged: 0, games: 0, ...(stats.daily?.[day] || {}), min: stats.days?.[day] || 0 }; }
 export function questState(stats, uid, day) {
   const d = dailyOf(stats, day), done = stats.questsDone?.[day] || [];
   return questsFor(uid, day).map(q => ({ id: q.id, label: q.label, goal: q.goal, cur: Math.min(q.goal, q.of(d) || 0), done: done.includes(q.id) }));

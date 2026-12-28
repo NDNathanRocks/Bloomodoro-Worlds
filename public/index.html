@@ -119,6 +119,7 @@
         <button class="icon round" id="timerSettingsBtn" aria-label="Timer settings"></button>
       </div>
       <div class="modeRow"><button type="button" class="modeChip" id="tagChip"></button><button type="button" class="modeChip" id="strictChip"></button><button type="button" class="modeChip" id="breatheBtn" hidden><span>🫧</span>Take a breath</button><button type="button" class="modeChip" id="fsBtn" hidden><span>🌙</span>Focus screen</button></div>
+      <div class="arcadeRow" id="arcadeRow" hidden><button type="button" class="arcBtn" id="arcadeBtn"></button><span id="arcadeInfo"></span></div>
       <button class="goalChip" id="goalChip"><span class="goalTrack"><i id="goalFill"></i></span><span id="goalText"></span></button>
     </div>
     <div class="nearPill" id="nearPill" hidden></div>
@@ -142,6 +143,14 @@
 <div class="milestone" id="milestone" hidden></div>
 <div id="focusScreen" hidden><div class="fsInner"><p class="fsPhase" id="fsPhase"></p><div class="fsClock" id="fsClock"></div><div class="fsBar"><i id="fsBar"></i></div><p class="fsAim" id="fsAim"></p><p class="fsHint">Tap anywhere to come back</p></div>
   <div class="fsCheck" id="fsCheck" hidden><span class="fsCheckIcon">🌱</span><h2>Still focusing?</h2><p id="fsCheckText"></p><button class="btn primary big" id="fsYes" type="button">I’m here</button></div></div>
+<div id="arcade" hidden>
+  <div class="arcCard">
+    <div class="arcHead"><span class="arcIcon" id="arcIcon"></span><div><b id="arcTitle"></b><small id="arcHow"></small></div><button type="button" class="icon" id="arcClose" aria-label="Leave break games"></button></div>
+    <div class="arcBar"><span id="arcTime"></span><span id="arcScore"></span></div>
+    <div class="arcStage"><canvas id="arcCanvas"></canvas><div class="arcOver" id="arcOver"></div></div>
+    <div class="arcBoard" id="arcBoard"></div>
+  </div>
+</div>
 <div id="breathe" hidden><div class="brCircle" data-s="out"></div><p id="brText">Breathe in</p><button class="btn small" id="brClose" type="button">I’m done</button></div>
 <div id="coach" hidden><div class="coachCard"><span class="coachStep" id="coachStep"></span><p id="coachText"></p><div class="row"><button class="btn small" id="coachSkip">Skip tutorial</button><button class="btn small primary" id="coachNext">Next</button></div></div></div>
 <dialog id="dlg"><form method="dialog" class="dlgInner"><div id="dlgBody"></div></form></dialog>

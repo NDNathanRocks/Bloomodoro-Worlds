@@ -2,6 +2,7 @@ import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, store } from './net.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
+import { GAMES, startGame } from './arcade.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
 import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, xpForLevel, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, TAGS, questState, QUEST_XP, QUEST_BONUS } from './progression.js';
 
@@ -230,6 +231,7 @@ async function enterRoom(id) {
     me = r.me;
     if (strict) conn.act({ type: 'strict', on: true });
     if (myTag) conn.act({ type: 'tag', tag: myTag });
+    if (arcadeOn) conn.act({ type: 'arcade', on: true });
     renderModes();
     $('welcome').hidden = true; $('room').hidden = false;
     world.setShift(innerHeight > 560 ? 0.17 : 0.1);
@@ -289,6 +291,7 @@ function applyState(s) {
   }
   const mine = s.members.find(m => m.id === me);
   renderAim(mine);
+  syncArcade();
   if (sheetOpen === 'aim' && !document.activeElement?.closest?.('#sheet')) renderSheet();
   renderTimer();
 }
@@ -340,6 +343,7 @@ function renderTimer() {
   $('breatheBtn').hidden = ph !== 'break';
   $('fsBtn').hidden = ph !== 'focus';
   renderFocusScreen();
+  tickArcade();
   document.title = ph === 'idle' ? APP : `${fmt(left)} · ${ph === 'focus' ? 'Focus' : 'Break'}`;
   // gentle nearby interaction during breaks
   const near = ph !== 'focus' ? world.nearby() : null;
@@ -486,6 +490,7 @@ function handleFx(fx) {
       break;
     case 'resumed': addFeed(fx); if (fx.from !== me) { toast(`${fx.name} resumed the timer`); sound.start_(); } break;
     case 'denied': if (fx.to === me) toast(fx.text); break;
+    case 'gscore': if (gameView && fx.gid === gameView.gid) { gameView.live[fx.from] = fx.score; renderArcBoard(); } break;
     case 'reported': if (fx.to === me) toast(`Thanks for telling us. ${fx.name} is blocked for you, and the report was sent.`); break;
     case 'reportHost': if (fx.to === me) toast(`${fx.name} was reported by someone here${fx.count > 1 ? ` (${fx.count} reports)` : ''}.`, 'warm', { label: 'Remove them', fn: () => conn.act({ type: 'kick', to: fx.uid }) }); break;
     case 'wilted': if (fx.to === me) { wiltedAt = Date.now(); wiltedSecs = fx.secs; } break;
@@ -668,6 +673,9 @@ function wireRoomUI() {
   $('tagChip').onclick = openTags;
   $('strictChip').onclick = openStrict;
   $('breatheBtn').onclick = openBreathe;
+  $('arcadeBtn').onclick = () => { arcadeOn = !arcadeOn; store.set('fg.arcade', arcadeOn ? 'on' : 'off'); conn.act({ type: 'arcade', on: arcadeOn }); sound.start(); syncArcade(); };
+  $('arcClose').innerHTML = ICONS.close;
+  $('arcClose').onclick = () => { arcadeOn = false; store.set('fg.arcade', 'off'); conn.act({ type: 'arcade', on: false }); closeGame(); syncArcade(); };
   $('fsBtn').onclick = e => { e.stopPropagation(); setTimeout(enterFocusScreen, 0); };
   $('fsYes').onclick = () => { checkAt = 0; lastActive = Date.now(); $('fsCheck').hidden = true; exitFocusScreen(); toast('Nice. Keep going.', 'warm'); };
   $('brClose').onclick = () => { $('breathe').hidden = true; clearTimeout(breatheTimer); };
@@ -754,6 +762,76 @@ async function invite() {
     b.querySelector('#invCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied.'); } catch { b.querySelector('#invUrl').select(); } };
     b.querySelector('#invShare').onclick = async () => { const r = await shareCanvas(card, `${state.name.replace(/[^\w ]+/g, '').trim() || 'world'} invite.png`, `Come focus with me in ${state.name} 🌱`, url); if (r === 'saved') toast('Saved the card to your downloads.'); };
   });
+}
+
+// ------------------------------------------------------------ break games
+let arcadeOn = store.get('fg.arcade') === 'on', gameView = null;
+function syncArcade() {
+  if (!state) return;
+  const a = state.arcade || {}, g = a.game, brk = state.phase === 'break';
+  $('arcadeRow').hidden = !brk;
+  const n = (a.players || []).length, inIt = (a.players || []).includes(me);
+  $('arcadeBtn').innerHTML = inIt ? '🎮 You’re in' : '🎮 Play break games';
+  $('arcadeBtn').classList.toggle('on', inIt);
+  $('arcadeInfo').textContent = g && !g.results ? `${GAMES[g.kind].label}${g.players.includes(me) ? '' : ` · ${g.players.map(id => g.names[id]).slice(0, 2).join(' and ')} playing`}` : n ? `${n} in${inIt ? ' · next game in a moment' : ''}` : 'Short games with everyone here';
+  const mine = g && g.players.includes(me) && inIt;
+  if (mine && (!gameView || gameView.gid !== g.id)) openGame(g);
+  if (gameView && (!g || g.id !== gameView.gid)) closeGame(!brk ? 'Break’s over. Back to focus 🌱' : '');
+  if (gameView && g) { gameView.g = g; if (g.kind === 'four') gameView.inst?.set(g); if (g.results && !gameView.shownResults) showResults(g); renderArcBoard(); }
+}
+function openGame(g) {
+  closeGame();
+  const info = GAMES[g.kind];
+  gameView = { gid: g.id, g, kind: g.kind, inst: null, score: 0, sent: 0, finalSent: false, live: {}, shownResults: false };
+  $('arcIcon').textContent = info.icon; $('arcTitle').textContent = info.label; $('arcHow').textContent = info.how;
+  $('arcade').hidden = false; $('arcade').dataset.k = g.kind; document.body.classList.add('arcOn');
+  $('arcOver').hidden = false; $('arcScore').textContent = '';
+  const cv = $('arcCanvas'); cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+  if (g.kind === 'four') { gameView.inst = startGame('four', cv, { me, onMove: col => conn.act({ type: 'g4', gid: g.id, col }) }); gameView.inst.set(g); }
+  renderArcBoard();
+}
+function closeGame(msg) {
+  if (!gameView) return;
+  gameView.inst?.stop(); gameView = null;
+  $('arcade').hidden = true; document.body.classList.remove('arcOn');
+  if (msg) toast(msg, 'warm');
+}
+function tickArcade() {
+  const v = gameView; if (!v || !state) return;
+  const g = v.g, now = conn.serverNow();
+  if (g.results) return;
+  if (now < g.startsAt) { const n = Math.ceil((g.startsAt - now) / 1000); if (v.count !== n) { v.count = n; $('arcOver').hidden = false; $('arcOver').innerHTML = `<div class="arcCount">${n}</div><p>${esc(GAMES[g.kind].how)}</p>`; if (n <= 3) sound.pop(); } $('arcTime').textContent = 'Get ready'; return; }
+  if (!$('arcOver').hidden && !v.waiting) { $('arcOver').hidden = true; if (g.kind !== 'four') { const cv = $('arcCanvas'); v.inst = startGame(g.kind, cv, { seed: g.seed, theme: state.theme, onScore: s => { v.score = s; $('arcScore').textContent = `Score ${s}`; } }); sound.chime(0.06, true); } }
+  if (g.kind === 'four') {
+    const mineTurn = g.turn === me;
+    $('arcTime').textContent = g.win ? '' : mineTurn ? `Your turn · ${Math.max(0, Math.ceil((g.turnEnds - now) / 1000))}s` : `${g.names[g.turn] || 'Their'}’s turn`;
+    $('arcScore').innerHTML = g.players.map((id, i) => `<span class="dot4 d${i + 1}"></span>${esc(id === me ? 'You' : g.names[id])}`).join(' ');
+    return;
+  }
+  $('arcTime').textContent = `${Math.max(0, Math.ceil((g.endsAt - now) / 1000))}s left`;
+  if (v.score !== v.sent && Date.now() - (v.sentAt || 0) > 900) { v.sent = v.score; v.sentAt = Date.now(); conn.act({ type: 'gscore', gid: g.id, score: v.score }); }
+  if (now >= g.endsAt && !v.finalSent) {
+    v.finalSent = true; v.inst?.stop(); conn.act({ type: 'gscore', gid: g.id, score: v.score, final: true });
+    v.waiting = true; $('arcOver').hidden = false; $('arcOver').innerHTML = `<div class="arcCount small">Time!</div><p>You scored ${v.score}. Waiting for everyone…</p>`;
+  }
+}
+function renderArcBoard() {
+  const v = gameView; if (!v) return;
+  const g = v.g;
+  if (g.kind === 'four') { $('arcBoard').innerHTML = ''; return; }
+  const rows = g.players.map(id => ({ id, name: id === me ? 'You' : g.names[id], score: id === me ? v.score : (v.live[id] ?? g.scores[id] ?? 0) })).sort((a, b) => b.score - a.score);
+  $('arcBoard').innerHTML = rows.length > 1 ? rows.map((r, i) => `<span class="arcChip${r.id === me ? ' me' : ''}">${i === 0 && r.score ? '👑 ' : ''}${esc(r.name)} <b>${r.score}</b></span>`).join('') + `<span class="arcChip team">Team <b>${rows.reduce((a, r) => a + r.score, 0)}</b></span>` : '';
+}
+function showResults(g) {
+  const v = gameView; v.shownResults = true; v.inst?.stop();
+  const R = g.results, won = R.winner === me;
+  const solo = R.ranked.length === 1;
+  $('arcOver').hidden = false;
+  $('arcOver').innerHTML = `<div class="arcResults"><div class="arcTrophy">${g.kind === 'four' ? (R.winner ? (won ? '🏆' : '🤝') : '🤝') : solo ? '🌟' : won ? '🏆' : '🎉'}</div>
+    <h3>${g.kind === 'four' ? (R.winner ? (won ? 'You win!' : `${esc(g.names[R.winner])} wins!`) : 'It’s a draw') : solo ? `You scored ${R.ranked[0].score}` : won ? 'You win!' : R.winner ? `${esc(g.names[R.winner])} wins!` : 'Tied at the top!'}</h3>
+    ${!solo && g.kind !== 'four' ? `<ol>${R.ranked.map(r => `<li${r.id === me ? ' class="me"' : ''}><span>${esc(r.id === me ? 'You' : r.name)}</span><b>${r.score}</b></li>`).join('')}</ol><p class="fine">Together you scored ${R.team}.</p>` : ''}
+    <p class="fine">${state.endsAt - conn.serverNow() > 25000 ? 'Next game starting soon.' : 'Back to focus soon.'}</p></div>`;
+  if (won || solo) confetti(60);
 }
 
 // ------------------------------------------------------- profile, settings, QR cards

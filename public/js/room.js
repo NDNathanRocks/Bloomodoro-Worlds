@@ -5,6 +5,7 @@
 
 import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
+import { GAMES, pickGame, MAX_SCORE, dropFour, fourWinner } from './arcade.js';
 
 export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember', 'beat', 'gym'];
 
@@ -58,6 +59,7 @@ function hashStr(str) {
   return h >>> 0;
 }
 
+function mulberryLite(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 export const STRICT_GRACE = 30000; // strict mode: the longest you can be away in one go
 const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
 export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
@@ -89,6 +91,8 @@ export class RoomCore {
     this.locked = false;            // host closed the door: only people already here can come back
     this.allow = [];                // who may rejoin a locked world
     this.reports = {};              // reported userId -> [{by, at}]
+    this.arcade = null;             // the break-time game being played, if any
+    this.nextGameAt = 0;
     if (saved) this.load(saved);
     else this.garden.plants = [ // a few sprouts so a new garden isn't bare
       { id: 'start-1', kind: 'tulip', x: 2.4, z: 1.1, g: 0.1, owner: 'garden', color: '#ffb3c7', at: 0 },
@@ -127,6 +131,7 @@ export class RoomCore {
       hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, locked: this.locked,
       banned: Object.keys(this.bans).filter(id => this.isBanned(id)).slice(0, 30).map(id => ({ id, name: this.banNames?.[id] || 'Someone' })), board: this.board.filter(p => !p.hidden).slice(0, 30).map(({ reports, ...p }) => p),
       garden: this.garden,
+      arcade: { game: this.arcade, players: [...this.members.values()].filter(m => m.online && m.arcade).map(m => m.id) },
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
         pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, tag: m.tag || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '',
@@ -298,7 +303,48 @@ export class RoomCore {
       this.advance('timer');
       dirty = true;
     }
+    if (this.arcadeTick(t)) dirty = true;
     if (dirty) this.changed();
+  }
+
+  // --- break-time arcade --------------------------------------------------
+  arcadeTick(t) {
+    const g = this.arcade;
+    if (this.phase !== 'break' || this.pausedLeft) { if (g) { this.arcade = null; return true; } return false; }
+    if (g && !g.results) {
+      if (g.kind === 'four' && !g.win && t > g.turnEnds) { // out of time: drop in a random column
+        const cols = [0, 1, 2, 3, 4, 5, 6].filter(c => !g.board[c]); if (cols.length) this.fourMove(g, g.turn, cols[Math.floor(Math.random() * cols.length)], t); return true;
+      }
+      const allDone = g.kind !== 'four' && g.players.every(id => g.final[id] || !this.members.get(id)?.online);
+      if (t >= g.endsAt + 1500 || allDone) { this.finishGame(g, t); return true; }
+      return false;
+    }
+    if (g?.results) { if (t >= g.until) { this.arcade = null; return true; } return false; }
+    const players = [...this.members.values()].filter(m => m.online && m.arcade);
+    if (!players.length || t < this.nextGameAt) return false;
+    const seed = Math.floor(Math.random() * 2 ** 31), rng = mulberryLite(seed);
+    const kind = pickGame(rng, { theme: this.theme, players: players.length, msLeft: this.endsAt - t });
+    if (!kind) return false;
+    const ids = (GAMES[kind].duel ? players.sort(() => Math.random() - 0.5).slice(0, 2) : players).map(m => m.id);
+    const startsAt = t + 5000;
+    this.arcade = { id: `${this.round}-${seed % 100000}`, kind, seed, players: ids, names: Object.fromEntries(ids.map(id => [id, this.members.get(id).name])), startsAt, endsAt: startsAt + GAMES[kind].dur, scores: {}, final: {} };
+    if (kind === 'four') Object.assign(this.arcade, { board: Array(42).fill(0), turn: ids[0], turnEnds: startsAt + 15000 });
+    this.emit('fx', { kind: 'system', text: `Break game: ${GAMES[kind].label}. ${ids.length > 1 ? `${ids.length} playing.` : ''}`, at: t });
+    return true;
+  }
+  fourMove(g, who, col, t) {
+    if (g.win || who !== g.turn || t < g.startsAt) return false;
+    const at = dropFour(g.board, col, g.players.indexOf(who) + 1); if (at < 0) return false;
+    const w = fourWinner(g.board);
+    if (w) { g.win = w.cells; g.winner = w.who ? g.players[w.who - 1] : ''; g.scores = Object.fromEntries(g.players.map(id => [id, id === g.winner ? 1 : 0])); this.finishGame(g, t); }
+    else { g.turn = g.players.find(id => id !== who); g.turnEnds = t + 15000; }
+    return true;
+  }
+  finishGame(g, t) {
+    const ranked = g.players.map(id => ({ id, name: g.names[id], score: g.scores[id] || 0 })).sort((a, b) => b.score - a.score);
+    g.results = { ranked, team: ranked.reduce((a, r) => a + r.score, 0), winner: g.kind === 'four' ? (g.winner || '') : (ranked.length > 1 && ranked[0].score > ranked[1].score ? ranked[0].id : '') };
+    g.until = t + 9000; this.nextGameAt = g.until + 1500;
+    this.emit('arcadeDone', { players: g.players, winner: g.results.winner, kind: g.kind });
   }
 
   canControl(userId) { return !this.official && userId === this.hostId; }
@@ -490,6 +536,17 @@ export class RoomCore {
         if (list.length >= need && to.id !== this.hostId) { this.bans[to.id] = t + REMOVE_FOR; this.banNames = { ...(this.banNames || {}), [to.id]: to.name }; delete this.reports[to.id]; this.remove(to.id, 'A few people reported you, so you’ve been removed from this world for an hour.'); }
         break;
       }
+      case 'arcade': m.arcade = !!msg.on; this.changed(); break;
+      case 'gscore': {
+        const g = this.arcade;
+        if (!g || g.results || g.id !== msg.gid || !g.players.includes(m.id) || t < g.startsAt) break;
+        const v = Math.max(0, Math.min(MAX_SCORE[g.kind] ?? 0, Math.round(+msg.score || 0)));
+        if (g.final[m.id]) break;
+        g.scores[m.id] = v; if (msg.final) g.final[m.id] = true;
+        this.emit('fx', { kind: 'gscore', gid: g.id, from: m.id, score: v, at: t });
+        break;
+      }
+      case 'g4': { const g = this.arcade; if (g && g.kind === 'four' && g.id === msg.gid && this.fourMove(g, m.id, Math.max(0, Math.min(6, +msg.col | 0)), t)) this.changed(); break; }
       case 'block': { m.blocked = m.blocked || new Set(); msg.on ? m.blocked.add(String(msg.to)) : m.blocked.delete(String(msg.to)); break; }
       case 'highfive': {
         const to = this.members.get(msg.to);
