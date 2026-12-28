@@ -60,6 +60,7 @@ function hashStr(str) {
 }
 
 function mulberryLite(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const EMOTES = ['wave', 'dance', 'cheer', 'sleep', 'hug', 'water'];
 export const STRICT_GRACE = 30000; // strict mode: the longest you can be away in one go
 const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
 export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
@@ -452,7 +453,7 @@ export class RoomCore {
         }
         break;
       case 'reset':
-        this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; this.round = 1;
+        this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; this.pausedBy = ''; this.round = 1; this.breakKind = 'short'; this.arcade = null;
         for (const x of this.members.values()) if (x.online) x.status = 'here';
         this.emit('fx', { kind: 'system', text: `${m.name} reset the timer`, at: t });
         this.changed();
@@ -553,16 +554,16 @@ export class RoomCore {
         if (to && to.id !== m.id && !to.blocked?.has(m.id) && this.cool(m, 'hf' + to.id, 3000)) this.emit('fx', { kind: 'highfive', from: m.id, to: to.id, name: m.name, toName: to.name, at: t });
         break;
       }
-      case 'react':
-        if (!REACTIONS.includes(msg.emoji)) break;
+      case 'react': case 'emote': {
+        const ok = msg.type === 'react' ? REACTIONS.includes(msg.emoji) : EMOTES.includes(msg.emote);
+        if (!ok) break;
+        // reactions and emotes share one small budget so nobody can flood the screen
         m.reacts = (m.reacts || []).filter(x => t - x < 5000);
         if (m.reacts.length >= 12) break;
         m.reacts.push(t);
-        this.emit('fx', { kind: 'react', from: m.id, emoji: msg.emoji, at: t });
+        this.emit('fx', msg.type === 'react' ? { kind: 'react', from: m.id, emoji: msg.emoji, at: t } : { kind: 'emote', from: m.id, emote: msg.emote, at: t });
         break;
-      case 'emote':
-        if (['wave', 'dance', 'cheer', 'sleep', 'hug', 'water'].includes(msg.emote)) this.emit('fx', { kind: 'emote', from: m.id, emote: msg.emote, at: t });
-        break;
+      }
       case 'thought': {
         const text = this.speak(m, clean(msg.text, 80), 'chat', t);
         if (text) this.emit('fx', { kind: 'thought', from: m.id, text, at: t });
@@ -579,7 +580,7 @@ export class RoomCore {
         break;
       }
       case 'cheerAll':
-        this.emit('fx', { kind: 'cheerAll', from: m.id, name: m.name, at: t });
+        if (this.cool(m, 'cheerAll', 20000)) this.emit('fx', { kind: 'cheerAll', from: m.id, name: m.name, at: t });
         break;
     }
   }

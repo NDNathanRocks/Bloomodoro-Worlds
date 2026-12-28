@@ -478,14 +478,14 @@ io.on('connection', async socket => {
     }
   });
 
-  on('goal', (min) => { const g = Math.round(+min); if (g >= 15 && g <= 600) { user.stats.goal = g; store.putUser(user); socket.emit('stats', user.stats); } });
+  on('goal', (min) => { if (limited()) return; const g = Math.round(+min); if (g >= 15 && g <= 600) { user.stats.goal = g; store.putUser(user); socket.emit('stats', user.stats); } });
   on('reflect', (feel) => {
-    if (!['great', 'okay', 'meh'].includes(feel)) return;
+    if (limited() || !['great', 'okay', 'meh'].includes(feel)) return;
     user.stats.feel = { great: 0, okay: 0, meh: 0, ...(user.stats.feel || {}) };
     user.stats.feel[feel]++; store.putUser(user);
   });
 
-  on('friends:get', async (_, ack) => typeof ack === 'function' && ack(await friendList(user)));
+  on('friends:get', async (_, ack) => { if (typeof ack !== 'function' || limited()) return; ack(await friendList(user)); });
   on('friend:add', async to => {
     if (limited() || !rate('friend:' + user.id, 20, 3600000)) return;
     const t = await store.getUser(String(to).slice(0, 40)); if (!t || t.deleted || t.id === user.id || (t.blocked || []).includes(user.id)) return;
@@ -517,14 +517,16 @@ io.on('connection', async socket => {
     reply({ ok: true, name: f.name });
   });
   on('friend:accept', async from => {
+    if (limited()) return;
     const f = await store.getUser(String(from)); if (!f || !(user.friendReqs || []).includes(f.id)) return;
     user.friendReqs = user.friendReqs.filter(x => x !== f.id);
     user.friends = [...new Set([...(user.friends || []), f.id])]; f.friends = [...new Set([...(f.friends || []), user.id])];
     store.putUser(user); store.putUser(f);
     await sendFriends(user.id); await sendFriends(f.id);
   });
-  on('friend:decline', async from => { user.friendReqs = (user.friendReqs || []).filter(x => x !== String(from)); store.putUser(user); await sendFriends(user.id); });
+  on('friend:decline', async from => { if (limited()) return; user.friendReqs = (user.friendReqs || []).filter(x => x !== String(from)); store.putUser(user); await sendFriends(user.id); });
   on('friend:remove', async id => {
+    if (limited()) return;
     const f = await store.getUser(String(id));
     user.friends = (user.friends || []).filter(x => x !== String(id)); store.putUser(user);
     if (f) { f.friends = (f.friends || []).filter(x => x !== user.id); store.putUser(f); await sendFriends(f.id); }

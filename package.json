@@ -6,7 +6,9 @@
   "description": "Tiny worlds that grow when you focus together.",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test 'test/*.test.js'",
+    "check": "node --check server.js && node --check store.js && for f in public/js/*.js; do node --check $f || exit 1; done"
   },
   "engines": {
     "node": ">=20"
@@ -17,5 +19,8 @@
     "pg": "^8.23.1",
     "socket.io": "^4.8.1",
     "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
   }
 }
