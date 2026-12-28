@@ -206,6 +206,19 @@ async function authUser(req) {
   return t ? await store.getUser(t.id) : null;
 }
 
+// A peek at the world an invite link points to, for the welcome screen.
+// It shows no more than the link preview already does.
+app.get('/api/peek', wrap(async (req, res) => {
+  if (!rate('peek:' + ipOf(req), 60, 60000)) return res.status(429).json({ error: 'Slow down a little.' });
+  const rid = String(req.query.room || '').toLowerCase();
+  if (!/^[a-z0-9]{4,12}$/.test(rid)) return res.json({});
+  const live = rooms.get(rid), r = live || await store.getRoom(rid);
+  if (!r) return res.json({});
+  const theme = THEMES.includes(r.theme) ? r.theme : 'meadow';
+  const online = live ? [...live.members.values()].filter(m => m.online).length : 0;
+  res.json({ name: r.name, theme, label: WORLD_LABELS[theme], online, focusing: !!(live && live.phase === 'focus' && !live.pausedLeft) });
+}));
+
 app.get('/api/worlds', wrap(async (req, res) => {
   const seen = new Set(), out = [];
   const add = (d, live) => {

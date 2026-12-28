@@ -145,7 +145,15 @@ function showWelcome(invited) {
   $('signin').hidden = false; $('lobby').hidden = true;
   $('guestName').value = profile.name || '';
   const shownAt = Date.now();
-  if (invited) $('lede').textContent = 'A friend invited you to their garden. Pick a name and hop in.';
+  if (invited) {
+    $('lede').textContent = 'A friend invited you to their garden. Pick a name and hop in.';
+    conn.peek?.(invited).then(w => {
+      if (!w?.name || $('signin').hidden) return;
+      if (THEMES.includes(w.theme)) world.setTheme(w.theme);
+      const who = w.online > 1 ? `${w.online} people are there now` : w.online === 1 ? 'Someone is there now' : '';
+      $('lede').textContent = `You’re invited to “${w.name}” in ${w.label}. ${who ? who + (w.focusing ? ', focusing. ' : '. ') : ''}Pick a name and hop in.`;
+    });
+  }
   if (conn.config.googleClientId) setupGoogle(invited);
   $('guestForm').onsubmit = async e => {
     e.preventDefault();

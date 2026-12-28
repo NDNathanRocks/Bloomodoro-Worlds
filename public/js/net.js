@@ -184,6 +184,7 @@ class LiveConnection extends Emitter {
   async pingFriend(id) { try { return await this.ask('friend:ping', id, 6000); } catch (e) { return { error: e.message }; } }
   async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return null; } }
   async manageWorld(action, body) { return this.api('/api/myworlds/' + action, body); }
+  async peek(roomId) { try { return await this.api('/api/peek?room=' + encodeURIComponent(roomId)); } catch { return {}; } }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
 
   // Phone and desktop alerts for when the app isn't open (Home Screen app on iPhone).

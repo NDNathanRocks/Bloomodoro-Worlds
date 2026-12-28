@@ -97,6 +97,10 @@ test('shared world links show the world name and picture in previews', async () 
     assert.equal((await fetch(`${BASE}/og/neon.jpg`)).status, 200);
     const plain = await (await fetch(BASE + '/')).text();
     assert.match(plain, /og:image" content="[^"]+\/og\/meadow\.jpg"/);
+    // the welcome screen can peek at the invited world
+    const peek = await (await fetch(`${BASE}/api/peek?room=${id}`)).json();
+    assert.deepEqual([peek.name, peek.theme, peek.label, peek.online], ['Late night <b>study</b>', 'neon', 'Neon Heights', 1]);
+    assert.deepEqual(await (await fetch(`${BASE}/api/peek?room=nope!`)).json(), {});
   } finally { s.close(); }
 });
 
