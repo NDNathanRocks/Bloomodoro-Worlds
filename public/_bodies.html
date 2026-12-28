@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="css/app.css">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+<style>html,body{margin:0;width:1200px;height:700px;overflow:hidden}#stage{position:absolute;inset:0}#scene{width:1200px;height:700px}#overlay{display:none}</style></head><body>
+<div id="stage"><canvas id="scene"></canvas><div id="overlay"></div></div>
+<script type="module">
+import { AvatarPreview } from './js/world.js';
+window.shot = async (shape, color, accent) => {};
+const shapes = ['bear', 'kitty', 'bunbun', 'dino', 'dragon'];
+document.getElementById('stage').innerHTML = shapes.map(s => `<canvas id="c-${s}" style="position:absolute;top:0;left:${shapes.indexOf(s) * 240}px;width:240px;height:340px"></canvas><canvas id="d-${s}" style="position:absolute;top:350px;left:${shapes.indexOf(s) * 240}px;width:240px;height:340px"></canvas>`).join('');
+const cols = { bear: ['#b07a4f', '#5a3a28'], kitty: ['#f2a65a', '#6b4a3a'], bunbun: ['#f3efe8', '#c9a99a'], dino: ['#7bc47f', '#e88a3a'], dragon: ['#c38fe0', '#6a4ad0'] };
+for (const s of shapes) {
+  for (const [pref, rot] of [['c', 0], ['d', 1]]) {
+    const p = new AvatarPreview(document.getElementById(pref + '-' + s));
+    p.set({ shape: s, color: cols[s][0], accent: cols[s][1], hat: 'leaf', extra: 'none', pet: 'none', face: 'happy' });
+    window['p' + pref + s] = p; p._rot = rot;
+  }
+}
+window.ready = true;
+</script></body></html>

@@ -10,7 +10,7 @@ const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 const lerp = (a, b, t) => a + (b - a) * t;
 // how each body type is shaped: width, height, depth
-const BODY_SCALE = { round: [1.08, 1, 1.08], tall: [1, 1.25, 1], tiny: [0.85, 0.8, 0.85], chonky: [1.3, 0.92, 1.25], bear: [1.12, 1, 1.1], kitty: [1, 1.04, 1], bunbun: [0.98, 0.96, 0.98], dino: [1.1, 1.05, 1.15], sprout: [0.92, 0.9, 0.92] };
+const BODY_SCALE = { round: [1.08, 1, 1.08], tall: [1, 1.25, 1], tiny: [0.85, 0.8, 0.85], chonky: [1.3, 0.92, 1.25], bear: [1.12, 1, 1.1], kitty: [1, 1.04, 1], bunbun: [0.98, 0.96, 0.98], dino: [1.1, 1.05, 1.15], dragon: [1.12, 1.04, 1.12], sprout: [0.92, 0.9, 0.92] };
 
 export const THEME_INFO = {
   meadow: { label: 'Blossom Meadow', sky: ['#ffd7b0', '#f7a8a0', '#8fb8de'], ground: '#9cc57a', dirt: '#b98b5e', rock: '#9b8a7a', fog: '#f6c6b0', sun: '#fff1d6', hemi: ['#ffe9d0', '#7a9a6a'], particle: 'fireflies', night: false },
@@ -90,10 +90,61 @@ class Avatar {
     // body types with a little extra personality
     const kind = cfg.shape, bodyM = M(cfg.color), dark = M(shade(cfg.color, -0.12)), light = M(shade(cfg.color, 0.12));
     const hy = head.position.y;
-    if (kind === 'bear') for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), bodyM); e.position.set(x * 0.3, hy + 0.3, -0.02); e.scale.z = 0.7; const inEar = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), light); inEar.position.set(0, 0, 0.07); inEar.scale.z = 0.5; e.add(inEar); this.inner.add(e); }
-    if (kind === 'kitty') { for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.26, 4), bodyM); e.position.set(x * 0.26, hy + 0.36, 0); e.rotation.z = -x * 0.25; this.inner.add(e); } const tail = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 8, 16, Math.PI * 1.2), bodyM); tail.position.set(0.12, 0.5 * sc[1], -0.42 * sc[2]); tail.rotation.set(0, Math.PI / 2, 0.6); tail.userData.y0 = Math.PI / 2; this.inner.add(tail); this.tail = tail; }
-    if (kind === 'dino') { for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 4), M(cfg.accent)); c.position.set(0, hy + 0.38 - i * 0.07, -0.05 - i * 0.14); c.rotation.x = -0.35 - i * 0.3; this.inner.add(c); }  for (let i = 0; i < 5; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 4), M(cfg.accent)); const a = -0.3 + i * 0.32; sp.position.set(0, hy + 0.2 - i * 0.3 * sc[1] + 0.1, -0.36 - Math.sin(a) * 0.02); sp.rotation.x = -0.5 - i * 0.15; this.inner.add(sp); } const tail = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.6, 8), bodyM); tail.position.set(0, 0.32, -0.55 * sc[2]); tail.rotation.x = -1.2; this.inner.add(tail); this.tail = tail; }
-    if (kind === 'bunbun') for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.34, 4, 10), bodyM); e.position.set(x * 0.16, hy + 0.5, -0.02); e.rotation.z = -x * 0.18; const inEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.24, 4, 8), M('#ffc4d4')); inEar.position.z = 0.045; e.add(inEar); this.inner.add(e); }
+    // a snout pushes the mouth forward, so the face reads as an animal at a glance
+    const snout = (w, h, d, col, y = -0.1) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), col); m.scale.set(w, h, d); m.position.set(0, y, 0.33); face.add(m);
+      mouth.position.set(0, y - 0.07 * h, 0.33 + 0.17 * d); return m;
+    };
+    const nose = (col, y, z, r = 0.055) => { const n = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), col); n.scale.set(1.3, 0.9, 0.8); n.position.set(0, y, z); face.add(n); return n; };
+    this.wings = null;
+    if (kind === 'bear') {
+      // round fuzzy ears, a pale muzzle with a big button nose, and a stubby tail
+      for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), bodyM); e.position.set(x * 0.31, hy + 0.3, -0.02); e.scale.z = 0.72; const inEar = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), dark); inEar.position.set(0, -0.01, 0.08); inEar.scale.z = 0.45; e.add(inEar); this.inner.add(e); }
+      snout(1.2, 0.9, 0.8, M(shade(cfg.color, 0.3)), -0.1);
+      nose(M('#3a2a22'), -0.04, 0.47, 0.06);
+      const tl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bodyM); tl.position.set(0, 0.42 * sc[1], -0.4 * sc[2]); this.inner.add(tl);
+      belly.material = M(shade(cfg.color, 0.2)); belly.scale.set(1.15, 1.2, 0.55);
+    }
+    if (kind === 'kitty') {
+      // pointy ears with pink insides, a tiny pink nose, whiskers and a curly tail
+      for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 4), bodyM); e.position.set(x * 0.29, hy + 0.34, 0.02); e.rotation.set(0, Math.PI / 4, -x * 0.42); const inE = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 4), M('#ffb6c8')); inE.position.set(0, -0.03, 0.04); e.add(inE); this.inner.add(e); }
+      const n = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.04, 3), M('#ff8fa8')); n.rotation.x = Math.PI / 2; n.rotation.z = Math.PI; n.position.set(0, -0.03, 0.42); face.add(n);
+      for (const x of [-1, 1]) for (const k of [-1, 0, 1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.01, 0.01), eyeMat); w.position.set(x * 0.3, -0.05 + k * 0.035, 0.33); w.rotation.z = x * k * 0.18; face.add(w); }
+      const tail = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.055, 8, 18, Math.PI * 1.3), bodyM); tail.position.set(0.12, 0.5 * sc[1], -0.42 * sc[2]); tail.rotation.set(0, Math.PI / 2, 0.6); tail.userData.y0 = Math.PI / 2; this.inner.add(tail); this.tail = tail;
+    }
+    if (kind === 'bunbun') {
+      // tall floppy-tipped ears, buck teeth, a pink nose and a cotton tail
+      for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.4, 4, 10), bodyM); e.position.set(x * 0.15, hy + 0.55, -0.02); e.rotation.z = -x * 0.15; const inEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.3, 4, 8), M('#ffc4d4')); inEar.position.z = 0.05; e.add(inEar); if (x > 0) { e.rotation.x = -0.15; e.rotation.z = -0.5; e.position.x += 0.06; } this.inner.add(e); }
+      nose(M('#ff8fa8'), -0.04, 0.42, 0.04);
+      for (const x of [-1, 1]) { const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.02), M('#ffffff')); tooth.position.set(x * 0.025, -0.15, 0.39); face.add(tooth); }
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), M('#fff7f0')); puff.position.set(0, 0.36 * sc[1], -0.42 * sc[2]); this.inner.add(puff);
+    }
+    if (kind === 'dino') {
+      // a long friendly snout, a row of back plates and a thick tail
+      snout(1.05, 0.8, 1.15, light, -0.07);
+      for (const x of [-1, 1]) { const ns = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 5), eyeMat); ns.position.set(x * 0.05, -0.02, 0.53); face.add(ns); }
+      for (let i = 0; i < 6; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.2, 4), M(cfg.accent)); sp.position.set(0, hy + 0.36 - i * 0.24 * sc[1], -0.2 - Math.min(i, 3) * 0.08); sp.rotation.x = -0.6 - i * 0.18; this.inner.add(sp); }
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.75, 10), bodyM); tail.position.set(0, 0.32, -0.6 * sc[2]); tail.rotation.x = -1.25; this.inner.add(tail); this.tail = tail;
+      belly.material = light; belly.scale.set(1.1, 1.25, 0.55);
+    }
+    if (kind === 'dragon') {
+      // curly horns, a snout with nostrils, little flappy wings, back spikes and a spade tail
+      const horn = M('#ffd36b');
+      for (const x of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.38, 8), horn); h.position.set(x * 0.24, hy + 0.36, -0.06); h.rotation.set(-0.35, 0, -x * 0.5); this.inner.add(h); }
+      for (const x of [-1, 1]) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), M(cfg.accent)); f.position.set(x * 0.4, hy + 0.02, 0); f.rotation.z = -x * 1.4; this.inner.add(f); }
+      snout(0.85, 0.62, 1.05, light, -0.09);
+      for (const x of [-1, 1]) { const ns = new THREE.Mesh(new THREE.SphereGeometry(0.017, 6, 5), eyeMat); ns.position.set(x * 0.045, -0.05, 0.5); face.add(ns); }
+      const wingShape = new THREE.Shape(); wingShape.moveTo(0, 0); wingShape.lineTo(0.55, 0.35); wingShape.lineTo(0.48, 0.05); wingShape.lineTo(0.42, -0.08); wingShape.lineTo(0.3, -0.02); wingShape.lineTo(0.2, -0.12); wingShape.lineTo(0, -0.05);
+      const wingGeo = new THREE.ShapeGeometry(wingShape), wingM = M(cfg.accent, { side: THREE.DoubleSide });
+      this.wings = [-1, 1].map(x => { const piv = new THREE.Group(); piv.position.set(x * 0.18, 0.85 * sc[1], -0.3 * sc[2]); const w = new THREE.Mesh(wingGeo, wingM); w.scale.set(x, 1, 1); w.rotation.y = x * 0.35; piv.add(w); piv.userData.x = x; this.inner.add(piv); return piv; });
+      for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.15, 4), M(cfg.accent)); sp.position.set(0, hy + 0.1 - i * 0.22 * sc[1], -0.38 - (i ? 0.04 : 0)); sp.rotation.x = -0.9 - i * 0.12; this.inner.add(sp); }
+      const tail = new THREE.Group(); tail.position.set(0, 0.3, -0.5 * sc[2]); tail.rotation.x = -1.3;
+      const tb = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.7, 10), bodyM); tb.position.y = 0.3; tail.add(tb);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.18, 4), M(cfg.accent)); tip.position.y = 0.68; tip.rotation.z = Math.PI / 4; tip.scale.z = 0.35; tail.add(tip);
+      this.inner.add(tail); this.tail = tail;
+      belly.material = light; belly.scale.set(1.05, 1.25, 0.55);
+      for (let i = 0; i < 3; i++) { const plate = new THREE.Mesh(new THREE.BoxGeometry(0.26 - i * 0.03, 0.018, 0.02), M(shade(cfg.color, 0.25))); plate.position.set(0, 0.48 * sc[1] + i * 0.13, 0.4 * sc[0]); belly.parent === this.inner && this.inner.add(plate); }
+    }
     if (kind === 'sprout') { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.25, 5), M('#5a9442')); st.position.y = hy + 0.48; this.inner.add(st); for (const x of [-1, 1]) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 6), M('#7fc45a')); l.scale.set(1.4, 0.25, 0.7); l.position.set(x * 0.1, hy + 0.6, 0); l.rotation.z = x * 0.4; this.inner.add(l); } }
     const extra = buildExtra(cfg.extra, cfg.accent, sc);
     if (extra) this.inner.add(extra);
@@ -142,6 +193,7 @@ class Avatar {
 
   update(dt, t, phase) {
     if (this.tail) this.tail.rotation.y = (this.tail.userData.y0 ?? 0) + Math.sin(t * 3.2) * 0.25;
+    if (this.wings) for (const w of this.wings) w.rotation.y = w.userData.x * (0.2 + Math.sin(t * (this.target.distanceTo(this.pos) > 0.08 ? 14 : 4)) * 0.35);
     // auto-tending while the group focuses
     if (phase === 'focus' && this.world.plants.size && !this.manual) {
       if (!this.task || this.taskT <= 0) {
