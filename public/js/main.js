@@ -1624,24 +1624,42 @@ function openJourney() {
 }
 
 async function shareCard(out) {
-  const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
-  const g = c.getContext('2d'); const th = THEME_INFO[state?.theme || 'meadow'];
-  const grad = g.createLinearGradient(0, 0, 0, 1350); grad.addColorStop(0, th.sky[2]); grad.addColorStop(0.55, th.sky[1]); grad.addColorStop(1, th.sky[0]);
-  g.fillStyle = grad; g.fillRect(0, 0, 1080, 1350);
-  g.fillStyle = th.ground; g.beginPath(); g.ellipse(540, 1260, 700, 220, 0, 0, Math.PI * 2); g.fill();
-  await document.fonts?.ready;
-  const s = myStats, lv = myLevel();
-  g.fillStyle = 'rgba(255,249,240,.93)'; roundRect(g, 80, 150, 920, 900, 60); g.fill();
-  g.fillStyle = '#3b2a22'; g.font = '600 72px Fredoka, sans-serif'; g.fillText(`Level ${lv.level} ${lv.title}`, 140, 270);
-  g.fillStyle = '#7a6156'; g.font = '700 38px Nunito, sans-serif'; g.fillText(`${profile.name || 'Me'} on ${APP}`, 140, 330);
-  const items = [[dur(s.totalMin || 0), 'focused'], [streak(s), 'day streak'], [s.sessions || 0, 'focus rounds'], [s.plants || 0, 'plants grown']];
-  items.forEach(([v, l], i) => { const x = 140 + (i % 2) * 430, y = 490 + Math.floor(i / 2) * 220; g.fillStyle = '#e8694a'; g.font = '600 110px Fredoka, sans-serif'; g.fillText(String(v), x, y); g.fillStyle = '#7a6156'; g.font = '700 38px Nunito, sans-serif'; g.fillText(l, x, y + 56); });
+  // A story-sized card (1080 x 1920) with your actual world behind your stats.
+  const W = 1080, H = 1920;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); const theme = state?.theme || 'meadow', th = THEME_INFO[theme];
+  const grad = g.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, th.sky[2]); grad.addColorStop(0.5, th.sky[1]); grad.addColorStop(1, th.sky[0]);
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  try { // the world itself, drawn right after a fresh render so the picture isn't blank
+    if (world.renderer && !document.body.classList.contains('flat')) {
+      world.renderer.render(world.scene, world.camera);
+      const src = world.renderer.domElement, k = Math.max(W / src.width, (H * 0.72) / src.height);
+      g.drawImage(src, (W - src.width * k) / 2, 0, src.width * k, src.height * k);
+      const fade = g.createLinearGradient(0, H * 0.45, 0, H * 0.72); fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, th.sky[0]);
+      g.fillStyle = fade; g.fillRect(0, H * 0.45, W, H * 0.3); g.fillStyle = th.sky[0]; g.fillRect(0, H * 0.72, W, H * 0.28);
+    }
+  } catch {}
+  await document.fonts?.load('600 80px Fraunces'); await document.fonts?.load('600 40px Inter');
+  const s = myStats, lv = myLevel(), serif = 'Fraunces, Georgia, serif', sans = 'Inter, system-ui, sans-serif';
+  // brand pill
+  g.font = `600 44px ${serif}`; const bw = g.measureText('Bloomodoro Worlds').width + 140;
+  g.fillStyle = 'rgba(255,249,240,.92)'; roundRect(g, (W - bw) / 2, 90, bw, 100, 50); g.fill();
+  g.fillStyle = '#f3a9b5'; g.beginPath(); g.arc((W - bw) / 2 + 62, 140, 24, 0, 7); g.fill(); g.fillStyle = '#ffe08a'; g.beginPath(); g.arc((W - bw) / 2 + 62, 140, 9, 0, 7); g.fill();
+  g.fillStyle = '#2b2420'; g.textBaseline = 'middle'; g.fillText('Bloomodoro Worlds', (W - bw) / 2 + 104, 143); g.textBaseline = 'alphabetic';
+  // stats card
+  const cx = 70, cy = 1000, cw = W - 140, ch = 800;
+  g.fillStyle = 'rgba(255,249,240,.95)'; roundRect(g, cx, cy, cw, ch, 64); g.fill();
+  g.fillStyle = '#2b2420'; g.font = `600 70px ${serif}`; g.fillText(profile.name || conn.user?.name || 'Me', cx + 64, cy + 120);
+  g.fillStyle = '#6f9a62'; g.font = `600 36px ${sans}`; g.fillText(`Level ${lv.level} · ${lv.title}`, cx + 64, cy + 178);
+  const items = [[dur(s.totalMin || 0), 'focused'], [`${streak(s)}🔥`, 'day streak'], [s.sessions || 0, 'rounds'], [s.plants || 0, 'plants grown']];
+  items.forEach(([v, l], i) => { const x = cx + 64 + (i % 2) * 470, y = cy + 330 + Math.floor(i / 2) * 190; g.fillStyle = '#c8674a'; g.font = `600 96px ${serif}`; g.fillText(String(v), x, y); g.fillStyle = '#7a6156'; g.font = `500 34px ${sans}`; g.fillText(l, x, y + 50); });
   const wk = weekData(), max = Math.max(30, ...wk.map(w => w.min));
-  wk.forEach((w, i) => { const h = Math.max(8, (w.min / max) * 150); g.fillStyle = w.today ? '#6aa84f' : '#f6b36b'; roundRect(g, 150 + i * 115, 1000 - h, 80, h, 16); g.fill(); });
-  g.fillStyle = '#fff'; g.font = '600 46px Fredoka, sans-serif'; g.textAlign = 'center'; g.fillText(`${APP} · focus together, grow something`, 540, 1170);
+  wk.forEach((w, i) => { const h = Math.max(10, (w.min / max) * 120); g.fillStyle = w.today ? '#6f9a62' : '#f3b6a0'; roundRect(g, cx + 64 + i * 118, cy + 720 - h, 84, h, Math.min(18, h / 2)); g.fill(); });
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `600 44px ${sans}`; g.fillText('focus with me 🌱', W / 2, 1860 - 10);
+  g.globalAlpha = 0.85; g.font = `500 32px ${sans}`; g.fillText(location.host, W / 2, 1905 - 10); g.globalAlpha = 1; g.textAlign = 'left';
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   const file = new File([blob], 'bloomodoro.png', { type: 'image/png' });
-  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `My ${APP} garden` }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `My ${APP} garden`, text: `Focus with me on ${APP} 🌱`, url: location.origin }); return; } } catch (e) { if (e.name === 'AbortError') return; }
   out.innerHTML = `<img class="shareImg" alt="Your focus stats card" src="${URL.createObjectURL(blob)}"><p class="fine">Press and hold (or right-click) the card to save or share it.</p>`;
 }
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
