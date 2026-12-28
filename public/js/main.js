@@ -1225,7 +1225,7 @@ function autoPause() {
   checkAt = 0; lastActive = Date.now(); exitFocusScreen();
   const others = state.members.filter(m => m.online && m.id !== me).length;
   if (state.hostId === me && !others && !state.official) { conn.act({ type: 'pause' }); toast('I paused the round after 30 minutes with no activity. Resume when you’re back.', 'warm'); }
-  else { conn.act({ type: 'away', away: true }); markedAway = true; toast('You were marked away after 30 minutes with no activity, so this round won’t count for you.', 'warm'); }
+  else { conn.act({ type: 'away', away: true }); markedAway = true; toast(strict ? 'You were marked away after 30 minutes with no taps, so this round won’t count for you. Tap anywhere when you’re back.' : 'You were marked away after 30 minutes with no taps. Tap anywhere when you’re back.', 'warm'); }
 }
 for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, e => {
   lastActive = Date.now();
