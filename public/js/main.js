@@ -1354,6 +1354,7 @@ function maybeShowNews() {
         <li><span>🦖</span><div><b>9 body types</b>Bear, kitty, bunbun, dino and more in Your character.</div></li>
         <li><span>👋</span><div><b>Ping a friend</b>Nudge someone who hasn’t been around in a while, from Friends.</div></li>
         <li><span>✨</span><div><b>Golden rounds</b>Every 4th round your bloom turns gold, and each world has its own keepsake.</div></li>
+        <li><span>📲</span><div><b>Bring your progress along</b>Settings › Account › Use on another device gives you a code for your other phone or the Home Screen app.</div></li>
         <li><span>🧹</span><div><b>Tidy your worlds</b>Rename, hide or delete them from Your worlds.</div></li>
       </ul>
       <div class="dlgFoot"><button class="btn primary">Nice</button></div>`);
