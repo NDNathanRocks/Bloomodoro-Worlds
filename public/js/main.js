@@ -156,6 +156,8 @@ function showWelcome(invited) {
     });
   }
   if (conn.config.googleClientId) setupGoogle(invited);
+  $('haveCode').hidden = conn.mode !== 'live';
+  $('haveCode').onclick = () => openRedeem(invited);
   $('guestForm').onsubmit = async e => {
     e.preventDefault();
     const name = $('guestName').value.trim().slice(0, 24) || 'Friend';
@@ -163,6 +165,35 @@ function showWelcome(invited) {
     try { const u = await conn.signInGuest(name, { ms: Date.now() - shownAt, website: $('guestSite').value }); myStats = { ...emptyStats(), ...u.stats }; sound.start(); invited ? enterRoom(invited) : showLobby(); }
     catch (err) { toast(err.message); }
   };
+}
+
+// Bring your account over from another device (or from Safari into the Home Screen app).
+function openRedeem(invited, preset = '') {
+  dialog(`<h2>Use a code</h2><p>On the device where you already play, open <b>Profile and settings</b>, then <b>Use on another device</b>. Type the code it shows here.</p>
+    <input id="rdCode" class="codeIn" maxlength="7" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABC123" value="${esc(preset)}" aria-label="Code">
+    <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="rdGo">Continue</button></div>`, b => {
+    const inp = b.querySelector('#rdCode'), go = b.querySelector('#rdGo');
+    setTimeout(() => inp.focus(), 60);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } });
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Checking…';
+      try {
+        const u = await conn.redeem(inp.value);
+        myStats = { ...emptyStats(), ...u.stats };
+        profile.name = u.name; if (u.avatar) profile.avatar = cleanAvatar(u.avatar); saveProfile();
+        dlg.close(); toast(`Welcome back, ${u.name} 🌱`, 'warm'); sound.start();
+        invited ? enterRoom(invited) : showLobby();
+      } catch (err) { toast(err.message); go.disabled = false; go.textContent = 'Continue'; }
+    };
+  });
+}
+async function openLinkCode() {
+  let d; try { d = await conn.linkCode(); } catch (err) { return toast(err.message); }
+  const pretty = d.code.slice(0, 3) + ' ' + d.code.slice(3);
+  dialog(`<h2>Use on another device</h2><p>On your other phone or computer, or in the Home Screen app, tap <b>Already playing on another device?</b> on the start screen and type this code.</p>
+    <div class="bigCode" aria-label="Code ${esc(d.code.split('').join(' '))}">${esc(pretty)}</div>
+    <p class="fine">It works once and lasts 10 minutes. Anyone with the code can open your account, so only type it in yourself.</p>
+    <div class="dlgFoot"><button class="btn primary">Done</button></div>`);
 }
 
 function setupGoogle(invited) {
@@ -921,7 +952,7 @@ function openSettings(tab = 'profile') {
       ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
       <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
     return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. Sign in with Google on the start screen to keep your progress on any device.'}</p>
-      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button><a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
+      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button>${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
       <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
   };
   const html = () => `<div class="settings"><h2>Profile and settings</h2><div class="avTabs stTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="stBody">${body()}</div>
@@ -954,6 +985,7 @@ function openSettings(tab = 'profile') {
     b.querySelector('#stOnline')?.addEventListener('change', e => (priv.showOnline = e.target.checked));
     b.querySelector('#stSafety')?.addEventListener('click', () => state ? openSafety() : toast('Open a world to see who you’ve blocked there.'));
     b.querySelector('#stInstall')?.addEventListener('click', openInstall);
+    b.querySelector('#stLink')?.addEventListener('click', () => openLinkCode());
     b.querySelector('#stOut')?.addEventListener('click', () => { dlg.close(); if (state) $('leaveBtn').click(); conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); });
     b.querySelector('#stDelete')?.addEventListener('click', () => confirmDlg('Delete your account?', 'This removes your name, character, stats, friends and settings for good. Worlds you planted stay for the people in them.', 'Delete for good', async () => {
       try { await conn.deleteAccount(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); if (state) $('leaveBtn').click(); showWelcome(); toast('Your account is deleted.'); } catch (e) { toast(e.message); }
@@ -1341,11 +1373,13 @@ function openInstall() {
   const safari = ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|GSA|Instagram|FBAN|FBAV/.test(ua) && /Version\//.test(ua);
   let how;
   if (installEvt) how = '<button class="btn primary wide" type="button" id="doInstall">Add Bloomodoro to this device</button>';
-  else if (ios && safari) how = `<ol class="steps"><li>Tap <span class="kbd">${ICONS.share} Share</span> in Safari’s toolbar</li><li>Scroll down and tap <span class="kbd">Add to Home Screen</span></li><li>Tap <span class="kbd">Add</span>. Bloomodoro now opens full screen, like an app</li></ol>`;
+  else if (ios && safari) how = `<ol class="steps"><li>Tap <span class="kbd">${ICONS.share} Share</span> in Safari’s toolbar</li><li>Scroll down and tap <span class="kbd">Add to Home Screen</span></li><li>Tap <span class="kbd">Add</span>. Bloomodoro now opens full screen, like an app</li>${conn.mode === 'live' && conn.user ? '<li>The Home Screen app starts fresh on iPhone, so open it, tap <b>Already playing on another device?</b> and type <b class="insCode" id="insCode">…</b> to bring your progress</li>' : ''}</ol>`;
   else if (ios) how = `<ol class="steps"><li>Open <b>${esc(location.host)}</b> in Safari</li><li>Tap <span class="kbd">${ICONS.share} Share</span>, then <span class="kbd">Add to Home Screen</span></li></ol>`;
   else how = '<ol class="steps"><li>Open your browser’s menu (⋮)</li><li>Choose <span class="kbd">Install app</span> or <span class="kbd">Add to Home screen</span></li></ol>';
   dialog(`<div class="installHead"><img src="icons/apple-touch-icon.png" alt="" class="appIcon"><div><h2>Make it an app</h2><p>Put Bloomodoro on your Home Screen. It opens full screen, keeps your sounds going and can alert you when friends pause.</p></div></div>${how}
     <div class="dlgFoot"><button class="btn" value="no">Maybe later</button>${installEvt ? '' : '<button class="btn primary">Got it</button>'}</div>`, b => {
+    const ic = b.querySelector('#insCode');
+    if (ic) conn.linkCode().then(d => { ic.textContent = d.code.slice(0, 3) + ' ' + d.code.slice(3); }).catch(() => { ic.textContent = 'the code from Settings › Use on another device'; });
     b.querySelector('#doInstall')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; dlg.close(); e.prompt(); });
   });
 }

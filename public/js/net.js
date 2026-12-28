@@ -80,6 +80,8 @@ class LiveConnection extends Emitter {
     return this.user;
   }
 
+  async linkCode() { return this.api('/api/auth/linkcode', {}); }
+  async redeem(code) { const d = await this.api('/api/auth/redeem', { code }); this.setSession(d); return this.user; }
   setSession(d) {
     this.token = d.token; this.user = d.user;
     store.set(TOKEN_KEY, d.token);

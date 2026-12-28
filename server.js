@@ -168,6 +168,31 @@ app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res
   res.json({ token: prev ? req.body.token : sign({ id, kind: 'guest', iat: Date.now() }), user: publicUser(u) });
 }));
 
+// Move your account to another device or the Home Screen app (which has its own
+// storage on iPhone): a short one-time code, good for 10 minutes.
+const linkCodes = new Map(); // code -> { uid, exp }
+const LINK_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+app.post('/api/auth/linkcode', limit('linkcode', 10, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  const now = Date.now();
+  for (const [c, v] of linkCodes) {
+    if (v.exp < now) { linkCodes.delete(c); continue; }
+    // reuse a code that still has a while to go, so two screens never disagree
+    if (v.uid === u.id) { if (v.exp - now > 3 * 60000) return res.json({ code: c, expires: v.exp }); linkCodes.delete(c); }
+  }
+  let code; do { code = Array.from(crypto.randomBytes(6), b => LINK_ABC[b % LINK_ABC.length]).join(''); } while (linkCodes.has(code));
+  linkCodes.set(code, { uid: u.id, exp: Date.now() + 10 * 60000 });
+  res.json({ code, expires: Date.now() + 10 * 60000 });
+}));
+app.post('/api/auth/redeem', limit('redeem', 10, 10 * 60000), wrap(async (req, res) => {
+  const code = String(req.body?.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const v = linkCodes.get(code);
+  if (!v || v.exp < Date.now()) { if (v) linkCodes.delete(code); return res.status(400).json({ error: 'That code didn’t work. Codes last 10 minutes and work once, so make a fresh one.' }); }
+  linkCodes.delete(code);
+  const u = await store.getUser(v.uid); if (!u || u.deleted) return res.status(400).json({ error: 'That account is gone.' });
+  res.json({ token: sign({ id: u.id, kind: u.id.startsWith('g_') ? 'google' : 'guest', iat: Date.now() }), user: publicUser(u) });
+}));
+
 // Profile and settings.
 app.post('/api/profile', limit('profile', 30, 10 * 60000), wrap(async (req, res) => {
   const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });

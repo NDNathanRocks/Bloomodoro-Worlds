@@ -136,3 +136,20 @@ test('the live connection also works over long polling, for networks that block 
   const s = await new Promise((res, rej) => { const c = io(BASE, { auth: { token: people.a.token }, transports: ['polling'], extraHeaders: { origin: BASE }, reconnection: false }); const t = setTimeout(() => rej(new Error('timeout')), 5000); c.once('connect', () => { clearTimeout(t); res(c); }); c.once('connect_error', e => { clearTimeout(t); rej(e); }); });
   try { const { id } = await call(s, 'create', { name: 'Polling test', theme: 'drive' }); assert.match(id, /^[a-z0-9]{8}$/); } finally { s.close(); }
 });
+
+test('a one-time code moves your account to another device', async () => {
+  const a = people.a;
+  const h = { 'content-type': 'application/json', origin: BASE, authorization: 'Bearer ' + a.token };
+  assert.equal((await fetch(BASE + '/api/auth/linkcode', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: '{}' })).status, 401);
+  const { code } = await (await fetch(BASE + '/api/auth/linkcode', { method: 'POST', headers: h, body: '{}' })).json();
+  assert.match(code, /^[A-Z2-9]{6}$/);
+  const r = await post('/api/auth/redeem', { code: code.slice(0, 3).toLowerCase() + ' ' + code.slice(3) });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  const me = await (await fetch(BASE + '/api/me', { headers: { authorization: 'Bearer ' + d.token } })).json();
+  assert.equal(me.user.id, d.user.id);
+  const mine = await (await fetch(BASE + '/api/me', { headers: { authorization: 'Bearer ' + a.token } })).json();
+  assert.equal(me.user.id, mine.user.id);
+  // it only works once
+  assert.equal((await post('/api/auth/redeem', { code })).status, 400);
+});

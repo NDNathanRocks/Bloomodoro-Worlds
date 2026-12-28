@@ -113,6 +113,8 @@ export class DemoConnection {
   async pingFriend() { return { ok: true, name: 'your friend' }; }
   async manageWorld(action, body) { if (action === 'rename') { const d = JSON.parse(this.store.get('fg.demoRoom') || 'null'); if (d) { d.name = String(body.name || '').slice(0, 40) || d.name; this.store.set('fg.demoRoom', JSON.stringify(d)); } return { ok: true, name: body.name }; } if (action === 'delete' || action === 'hide') this.store.del('fg.demoRoom'); return { ok: true }; }
   async peek() { return {}; }
+  async linkCode() { throw new Error('Codes for other devices work in the real app, not this preview.'); }
+  async redeem() { throw new Error('Codes for other devices work in the real app, not this preview.'); }
   async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 }] : []; }
   async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
   async enablePush() { throw new Error('Alerts work once you open the real app from your Home Screen.'); }
