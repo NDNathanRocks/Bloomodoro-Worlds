@@ -229,7 +229,7 @@ function showLobby(invited) {
   loadWorlds();
   loadMyWorlds();
   checkUnseen();
-  maybeAskInstall();
+  maybeShowNews(); maybeAskInstall();
 }
 
 // ------------------------------------------------------------------ room
@@ -1285,6 +1285,26 @@ function renderQuests() {
   const done = qs.filter(q => q.done).length;
   box.innerHTML = `<h2>Today’s quests</h2><div class="quests">${qs.map(q => `<div class="quest${q.done ? ' done' : ''}"><span class="qCheck">${q.done ? '✓' : ''}</span><div class="qBody"><b>${esc(q.label)}</b><span class="qBar"><i style="width:${Math.round(q.cur / q.goal * 100)}%"></i></span></div><small>${q.done ? `+${QUEST_XP} XP` : `${q.cur} / ${q.goal}`}</small></div>`).join('')}</div>
     <p class="fine">${done === qs.length ? 'All done for today. New quests tomorrow.' : `Each one is +${QUEST_XP} XP, and finishing all three adds ${QUEST_BONUS} more.`}</p>`;
+}
+
+// ------------------------------------------------------- what's new, once per update
+const NEWS_ID = 'n7';
+function maybeShowNews() {
+  // only for people who have already played, so first-timers just see the tutorial
+  if (store.get('fg.news') === NEWS_ID || !(myStats.sessions > 0)) { store.set('fg.news', NEWS_ID); return; }
+  setTimeout(() => {
+    if (dlg.open || $('lobby').hidden) return;
+    store.set('fg.news', NEWS_ID);
+    dialog(`<h2>New in Bloomodoro 🌸</h2>
+      <ul class="news">
+        <li><span>🐉</span><div><b>Two new worlds</b>Dragon’s Roost and Turbo Bay, with their own break games.</div></li>
+        <li><span>🦖</span><div><b>9 body types</b>Bear, kitty, bunbun, dino and more in Your character.</div></li>
+        <li><span>👋</span><div><b>Ping a friend</b>Nudge someone who hasn’t been around in a while, from Friends.</div></li>
+        <li><span>✨</span><div><b>Golden rounds</b>Every 4th round your bloom turns gold, and each world has its own keepsake.</div></li>
+        <li><span>🧹</span><div><b>Tidy your worlds</b>Rename, hide or delete them from Your worlds.</div></li>
+      </ul>
+      <div class="dlgFoot"><button class="btn primary">Nice</button></div>`);
+  }, 900);
 }
 
 // ------------------------------------------------------- add to Home Screen

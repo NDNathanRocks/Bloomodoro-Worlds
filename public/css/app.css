@@ -882,3 +882,10 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
   .top .lvBtn, .top .link-dot { display: none; }
   .top .roomInfo { min-width: 0; flex: 1; }
 }
+
+/* what's new */
+.news { list-style: none; margin: 12px 0 6px; padding: 0; display: grid; gap: 12px; }
+.news li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; }
+.news li > span { width: 40px; height: 40px; border-radius: 12px; background: var(--paper-2); display: grid; place-items: center; font-size: 21px; }
+.news b { display: block; font-weight: 650; font-size: 15px; }
+.news div { color: var(--ink-2); font-size: 14px; line-height: 1.35; }
