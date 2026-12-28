@@ -19,7 +19,21 @@ the same timer, and their characters (and pets) tend a 3D garden that grows ever
   when you walk up to a friend during a break. After each round there's a quick "how did that
   feel?" check-in.
 - **Your journey:** level, daily goal, streak, totals, last 7 days, milestones, and a share card.
-- **Cozy sounds** made live in the browser (wind, waves, fire, rain, birds, chimes) with a mixer.
+- **The host runs the timer.** Whoever makes a world is its host: only they start, pause,
+  skip, reset or change the timer, and resetting asks first because it resets everyone.
+  Others can ask the host to pause. A pause shows a banner for everyone, and hosting passes
+  to the next person if the host is gone for a minute. The host can hand it over any time.
+- **Rewards as you go:** a live XP counter, little milestones at 25, 50 and 75 percent, a
+  pulse in the last 10 seconds, and a round summary with confetti and level-ups.
+- **Friends and community worlds:** add friends from a world and see when they're focusing.
+  After a short first-round tutorial, anyone can join the always-on community worlds (Job Hunt
+  HQ, Study Hall, Deep Work Den), which run rounds on their own and have a small wins board.
+  Hosts can also list their own world publicly.
+- **Sound moods** made live in the browser: World sounds, Lo-fi cafe, Rainy cabin, Forest
+  morning, Ocean night and Deep focus, with music volume and a fine-tune mixer.
+- **Lock screen timer:** while sound is on, the round shows on the phone's lock screen with a
+  progress bar (Media Session). On a Home Screen install (iOS 16.4+, Android, desktop) you can
+  turn on alerts for when a round ends or someone pauses while you're away (Web Push).
 - **Installable:** Add to Home Screen on iPhone or Android, or install from Chrome on a laptop.
 - **Sign in** with Google, or as a guest. A guest's progress moves over the first time they
   sign in with Google.

@@ -57,8 +57,10 @@ function hashStr(str) {
   return h >>> 0;
 }
 
+const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public']);
+
 export class RoomCore {
-  constructor({ id, name, theme, now = Date.now, saved = null }) {
+  constructor({ id, name, theme, now = Date.now, saved = null, hostId = '', isPublic = false, official = null }) {
     this.now = now;
     this.id = id;
     this.name = clean(name, 40) || 'Cozy garden';
@@ -74,6 +76,11 @@ export class RoomCore {
     this.garden = { plants: [], totalMin: 0, sessions: 0 };
     this.version = 0;
     this.listeners = new Set();
+    this.hostId = hostId;          // who runs the timer
+    this.isPublic = !!isPublic;     // listed in community worlds
+    this.official = official;       // { prompt } for built-in community worlds, which run themselves
+    this.board = [];                // community board posts
+    this.pausedBy = '';
     if (saved) this.load(saved);
     else this.garden.plants = [ // a few sprouts so a new garden isn't bare
       { id: 'start-1', kind: 'tulip', x: 2.4, z: 1.1, g: 0.1, owner: 'garden', color: '#ffb3c7', at: 0 },
@@ -84,12 +91,16 @@ export class RoomCore {
 
   // --- persistence -------------------------------------------------------
   save() {
-    return { id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden };
+    return { id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40) };
   }
   load(s) {
     this.name = clean(s.name, 40) || this.name;
     if (THEMES.includes(s.theme)) this.theme = s.theme;
     this.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+    if (s.hostId) this.hostId = s.hostId;
+    if (s.isPublic != null) this.isPublic = !!s.isPublic;
+    if (s.official) this.official = s.official;
+    if (Array.isArray(s.board)) this.board = s.board.slice(0, 40);
     if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0 };
   }
 
@@ -103,6 +114,7 @@ export class RoomCore {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings,
       phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft,
       round: this.round, startedBy: this.startedBy, version: this.version, serverNow: this.now(),
+      hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, board: this.board.slice(0, 30),
       garden: this.garden,
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
@@ -126,8 +138,12 @@ export class RoomCore {
     m.avatar = cleanAvatar(user.avatar, m.level, m.badges);
     m.online = true;
     m.leftAt = 0;
+    m.hidden = false;
     m.status = this.phase === 'focus' && !this.pausedLeft ? 'focusing' : 'here';
+    if (!this.hostId && !this.official) this.hostId = m.id;
     if (fresh) this.emit('fx', { kind: 'system', text: `${m.name} joined the garden`, at: this.now() });
+    // community worlds keep a round going whenever someone is there
+    if (this.official && this.phase === 'idle') { this.startPhase('focus', 'the world'); }
     this.changed();
     return m;
   }
@@ -166,6 +182,7 @@ export class RoomCore {
   startPhase(phase, by) {
     this.phase = phase;
     this.pausedLeft = 0;
+    this.pausedBy = '';
     this.endsAt = this.now() + this.phaseLength();
     this.startedBy = by || '';
     for (const m of this.members.values()) if (m.online) m.status = phase === 'focus' ? 'focusing' : 'break';
@@ -207,7 +224,7 @@ export class RoomCore {
       this.startPhase('break', by);
     } else if (this.phase === 'break') {
       this.round += 1;
-      if (this.settings.autoNext) this.startPhase('focus', by);
+      if (this.settings.autoNext || this.official) this.startPhase('focus', by);
       else { this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; for (const m of this.members.values()) if (m.online) m.status = 'here'; }
       this.emit('fx', { kind: 'system', text: this.phase === 'focus' ? 'Break over. Back to focus together.' : 'Break over. Start when everyone is ready.', at: this.now(), chime: 'start' });
     }
@@ -220,6 +237,16 @@ export class RoomCore {
     for (const m of [...this.members.values()]) {
       if (!m.online && m.leftAt && t - m.leftAt > 180000) { this.members.delete(m.id); dirty = true; }
     }
+    const host = this.members.get(this.hostId);
+    if (!this.official && (!host || (!host.online && t - host.leftAt > 60000))) {
+      const next = [...this.members.values()].filter(m => m.online).sort((a, b) => a.joinedAt - b.joinedAt)[0];
+      if (next && next.id !== this.hostId) {
+        const wasSet = !!this.hostId;
+        this.hostId = next.id; dirty = true;
+        if (wasSet) this.emit('fx', { kind: 'system', text: `${next.name} is now the host`, at: t });
+      }
+    }
+    if (this.official && this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; dirty = true; }
     if ((this.phase === 'focus' || this.phase === 'break') && !this.pausedLeft && t >= this.endsAt) {
       this.advance('timer');
       dirty = true;
@@ -227,20 +254,55 @@ export class RoomCore {
     if (dirty) this.changed();
   }
 
+  canControl(userId) { return !this.official && userId === this.hostId; }
+
   // --- actions from members -----------------------------------------------
   act(userId, msg = {}) {
     const m = this.members.get(userId);
     if (!m) return;
     const t = this.now();
+    if (HOST_ONLY.has(msg.type) && !this.canControl(userId)) {
+      this.emit('fx', { kind: 'denied', to: userId, at: t, text: this.official ? 'This community world runs its own timer for everyone.' : `Only the host can change the timer. You can ask ${this.members.get(this.hostId)?.name || 'them'} to pause.` });
+      return;
+    }
     switch (msg.type) {
+      case 'askPause': {
+        const h = this.members.get(this.hostId);
+        if (h && h.id !== m.id) this.emit('fx', { kind: 'askPause', from: m.id, name: m.name, to: h.id, at: t });
+        break;
+      }
+      case 'transfer': {
+        const to = this.members.get(msg.to);
+        if (to && to.online && to.id !== m.id) { this.hostId = to.id; this.emit('fx', { kind: 'system', text: `${m.name} made ${to.name} the host`, at: t }); this.changed(); }
+        break;
+      }
+      case 'public':
+        this.isPublic = !!msg.value;
+        this.emit('fx', { kind: 'system', text: this.isPublic ? `${m.name} opened this world to the community` : `${m.name} made this world private`, at: t });
+        this.changed();
+        break;
+      case 'post': {
+        const text = clean(msg.text, 140);
+        if (!text || !(this.official || this.isPublic)) break;
+        this.board.unshift({ id: `${t.toString(36)}${Math.floor(Math.random() * 1e4)}`, uid: m.id, name: m.name, text, at: t, cheers: [] });
+        this.board = this.board.slice(0, 40);
+        this.emit('fx', { kind: 'post', from: m.id, name: m.name, text, at: t });
+        this.changed();
+        break;
+      }
+      case 'cheerPost': {
+        const p = this.board.find(x => x.id === msg.id);
+        if (p && !p.cheers.includes(m.id)) { p.cheers.push(m.id); this.changed(); }
+        break;
+      }
       case 'start':
         if (this.phase === 'idle') { this.startPhase('focus', m.name); this.emit('fx', { kind: 'system', text: `${m.name} started a focus round`, at: t, chime: 'start' }); this.changed(); }
         break;
       case 'pause':
-        if (this.phase !== 'idle' && !this.pausedLeft) { this.pausedLeft = Math.max(1000, this.endsAt - t); this.emit('fx', { kind: 'system', text: `${m.name} paused the timer`, at: t }); this.changed(); }
+        if (this.phase !== 'idle' && !this.pausedLeft) { this.pausedLeft = Math.max(1000, this.endsAt - t); this.pausedBy = m.name; this.emit('fx', { kind: 'paused', from: m.id, name: m.name, text: `${m.name} paused the timer for everyone`, at: t }); this.changed(); }
         break;
       case 'resume':
-        if (this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; this.emit('fx', { kind: 'system', text: `${m.name} resumed`, at: t }); this.changed(); }
+        if (this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; this.pausedBy = ''; this.emit('fx', { kind: 'resumed', from: m.id, name: m.name, text: `${m.name} resumed the timer`, at: t }); this.changed(); }
         break;
       case 'skip':
         if (this.phase !== 'idle') {
@@ -284,6 +346,7 @@ export class RoomCore {
         m.mood = clean(msg.mood, 4); this.changed();
         break;
       case 'away': // tab hidden or back
+        m.hidden = !!msg.away;
         if (this.phase === 'focus') { m.status = msg.away ? 'away' : 'focusing'; this.changed(); }
         break;
       case 'move': {

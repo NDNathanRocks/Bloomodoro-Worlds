@@ -678,6 +678,8 @@ export class World {
     this.fx.push({ el, pos: worldPos.clone(), vy: rand(0.9, 1.4), vx: rand(-0.3, 0.3), life: 0, max: 2.2 });
   }
 
+  burstAt(x, y, z, emoji, n) { this.burst(new THREE.Vector3(x, y, z), emoji, n); }
+
   burst(pos, emoji, n = 6) { for (let i = 0; i < n; i++) { const p = pos.clone(); p.x += rand(-0.6, 0.6); p.y += rand(0.5, 1.5); p.z += rand(-0.6, 0.6); this.spawnEmoji(p, emoji, rand(0.7, 1.1)); } }
 
   droplet(group, heading) {

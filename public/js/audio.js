@@ -2,11 +2,30 @@
 // wind, waves, rain, a crackling fire, birds and soft chimes.
 const PENTA = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
+// Ready-made moods: each sets the ambience mix and a style of gentle music.
+export const MOODS = [
+  { id: 'world', label: 'World sounds', text: 'Whatever this world sounds like', levels: { ambience: 0.6, rain: 0, fire: 0, chimes: 0.6 }, music: null },
+  { id: 'lofi', label: 'Lo-fi café', text: 'Warm keys, a lazy beat, vinyl crackle', levels: { ambience: 0.15, rain: 0.12, fire: 0, chimes: 0.5 }, music: 'lofi' },
+  { id: 'cabin', label: 'Rainy cabin', text: 'Rain on the roof, a fire, slow piano', levels: { ambience: 0.1, rain: 0.65, fire: 0.6, chimes: 0.5 }, music: 'piano' },
+  { id: 'forest', label: 'Forest morning', text: 'Birdsong, breeze and a soft pad', levels: { ambience: 0.7, rain: 0, fire: 0, chimes: 0.6 }, music: 'pad', forceTheme: 'meadow' },
+  { id: 'ocean', label: 'Ocean night', text: 'Slow waves and deep, calm chords', levels: { ambience: 0.75, rain: 0, fire: 0, chimes: 0.4 }, music: 'pad', forceTheme: 'tide' },
+  { id: 'deep', label: 'Deep focus', text: 'Soft brown noise, nothing else', levels: { ambience: 0, rain: 0, fire: 0, chimes: 0.3 }, music: 'brown' },
+];
+
 export class Sound {
   constructor() {
     this.ctx = null; this.on = false; this.layers = {};
     this.levels = { ambience: 0.55, rain: 0, fire: 0, chimes: 0.6 };
+    this.mood = 'world'; this.musicVol = 0.6;
   }
+
+  setMood(id) {
+    const m = MOODS.find(x => x.id === id) || MOODS[0];
+    this.mood = m.id; this.levels = { ...m.levels };
+    this.music = m.music; this.forceTheme = m.forceTheme || null;
+    this.apply();
+  }
+  setMusicVol(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.setTargetAtTime(v * 0.5, this.ctx.currentTime, 0.3); }
 
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
@@ -21,8 +40,66 @@ export class Sound {
     this.layers.rain = this.loop(this.filtered('highpass', 1200, 0.3), 0);
     this.layers.fire = this.ctx.createGain(); this.layers.fire.gain.value = 0; this.layers.fire.connect(this.master);
     this.layers.fireBed = this.loop(this.filtered('lowpass', 180, 1), 0);
+    this.layers.brown = this.loop(this.filtered('lowpass', 260, 0.4), 0);
+    this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = this.musicVol * 0.5;
+    const warm = this.ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 2200;
+    this.musicBus.connect(warm); warm.connect(this.master);
     this.ambienceTimer = setInterval(() => this.sprinkle(), 220);
+    this.nextNote = this.ctx.currentTime + 0.2; this.step = 0;
+    this.musicTimer = setInterval(() => this.schedule(), 100);
     this.apply();
+  }
+
+  // ------------------------------------------------------------ music
+  schedule() {
+    if (!this.on || !this.ctx || !this.music || this.music === 'brown') { this.nextNote = this.ctx ? this.ctx.currentTime + 0.1 : 0; return; }
+    const c = this.ctx;
+    while (this.nextNote < c.currentTime + 0.3) {
+      if (this.music === 'lofi') this.lofiStep(this.nextNote, this.step);
+      else if (this.music === 'piano') this.pianoStep(this.nextNote, this.step);
+      else if (this.music === 'pad') this.padStep(this.nextNote, this.step);
+      const beat = this.music === 'lofi' ? 60 / 72 / 2 : 0.5; // lo-fi in eighth notes
+      this.nextNote += beat * (this.music === 'lofi' && this.step % 2 === 0 ? 1.12 : this.music === 'lofi' ? 0.88 : 1); // a little swing
+      this.step++;
+    }
+  }
+  note(freq, t, len, vol, type = 'sine', attack = 0.01) {
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(g); g.connect(this.musicBus); o.start(t); o.stop(t + len + 0.05);
+  }
+  keys(freqs, t, len, vol) { for (const f of freqs) { this.note(f, t, len, vol, 'sine', 0.02); this.note(f * 2, t, len * 0.6, vol * 0.18, 'triangle', 0.02); } }
+  noiseHit(t, len, vol, type, freq) {
+    const c = this.ctx, src = c.createBufferSource(); src.buffer = this.noise;
+    const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+    const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    src.connect(f); f.connect(g); g.connect(this.musicBus); src.start(t, Math.random() * 2, len + 0.05);
+  }
+  lofiStep(t, step) {
+    // Fmaj7 - Em7 - Dm7 - Cmaj7, one bar each (8 eighth notes)
+    const chords = [[174.6, 220, 261.6, 329.6], [164.8, 196, 246.9, 293.7], [146.8, 174.6, 220, 261.6], [130.8, 164.8, 196, 246.9]];
+    const bar = Math.floor(step / 8) % 4, pos = step % 8, ch = chords[bar];
+    if (pos === 0) { this.keys(ch, t, 2.4, 0.05); this.note(ch[0] / 2, t, 0.9, 0.12); }
+    if (pos === 3) this.keys([ch[2] * 2], t, 0.6, 0.025);
+    if (pos === 4) this.note(ch[0] / 2, t, 0.7, 0.09);
+    if (pos === 6 && Math.random() < 0.5) this.keys([ch[3] * 2], t, 0.5, 0.02);
+    // soft drums
+    if (pos === 0 || pos === 5) { const c = this.ctx, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.15); g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.connect(g); g.connect(this.musicBus); o.start(t); o.stop(t + 0.3); }
+    if (pos === 2 || pos === 6) this.noiseHit(t, 0.12, 0.05, 'bandpass', 1800);
+    this.noiseHit(t, 0.04, pos % 2 ? 0.012 : 0.02, 'highpass', 7000);
+    if (Math.random() < 0.3) this.noiseHit(t + Math.random() * 0.2, 0.01, 0.02, 'highpass', 3000); // vinyl crackle
+  }
+  pianoStep(t, step) {
+    const scale = [261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3];
+    if (step % 16 === 0) this.keys([130.8, 196, 261.6], t, 5, 0.03);
+    if (Math.random() < 0.28) this.keys([scale[Math.floor(Math.random() * scale.length)]], t, 3, 0.035);
+  }
+  padStep(t, step) {
+    if (step % 16) return; // a new chord every 8 seconds
+    const chords = [[130.8, 196, 246.9, 329.6], [110, 164.8, 220, 261.6], [146.8, 220, 261.6, 349.2], [123.5, 185, 246.9, 293.7]];
+    const ch = chords[Math.floor(step / 16) % 4];
+    for (const f of ch) for (const d of [-4, 4]) { const o = this.ctx.createOscillator(), g = this.ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = d; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.008, t + 2.5); g.gain.setValueAtTime(0.008, t + 6.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 9); o.connect(g); g.connect(this.musicBus); o.start(t); o.stop(t + 9.1); }
   }
 
   makeNoise() {
@@ -57,13 +134,14 @@ export class Sound {
 
   apply() {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, L = this.levels, th = this.theme;
+    const t = this.ctx.currentTime, L = this.levels, th = this.forceTheme || this.theme;
     const set = (g, v) => g && g.gain.setTargetAtTime(v, t, 0.6);
     set(this.layers.wind, L.ambience * (th === 'frost' ? 0.5 : th === 'dunes' ? 0.45 : th === 'tide' ? 0.12 : 0.2));
     set(this.layers.waves, L.ambience * (th === 'tide' ? 0.9 : 0));
     set(this.layers.rain, L.rain * 0.35);
     set(this.layers.fire, (L.fire + (th === 'frost' ? L.ambience * 0.5 : 0)) * 0.9);
     set(this.layers.fireBed, (L.fire + (th === 'frost' ? L.ambience * 0.5 : 0)) * 0.25);
+    set(this.layers.brown, this.music === 'brown' ? 0.55 : 0);
   }
 
   setOn(on) {
@@ -75,7 +153,7 @@ export class Sound {
   // little events sprinkled over time: crackles, birds, wind chimes, drips
   sprinkle() {
     if (!this.on || !this.ctx) return;
-    const L = this.levels, th = this.theme;
+    const L = this.levels, th = this.forceTheme || this.theme;
     const fire = L.fire + (th === 'frost' ? L.ambience * 0.5 : 0);
     if (fire > 0.02 && Math.random() < 0.55) this.crackle(fire);
     if (th === 'meadow' && Math.random() < 0.05 * L.ambience * 2) this.bird();
@@ -129,4 +207,35 @@ export class Sound {
   pop() { this.tone(660 + Math.random() * 300, 0.04, 0.18, 'sine'); }
   nudge() { this.tone(392, 0.1, 0.3, 'triangle'); this.tone(523, 0.1, 0.4, 'triangle', 0.12); }
   tick() { this.tone(1200, 0.015, 0.05, 'sine'); }
+}
+
+// Shows the timer on the lock screen and in the phone's media controls while a
+// round runs. It plays a near-silent clip, because phones only show controls
+// for something that is playing. This is the closest a web app gets to a
+// Live Activity; it needs one tap to start, which the Start button provides.
+export class LockScreen {
+  constructor() { this.el = null; this.on = false; }
+  clip() {
+    const rate = 8000, secs = 8, n = rate * secs, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, str) => [...str].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round((Math.random() - 0.5) * 6), true); // too quiet to hear
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  start(handlers) {
+    if (!('mediaSession' in navigator)) return;
+    if (!this.el) { this.el = new Audio(this.clip()); this.el.loop = true; this.el.setAttribute('playsinline', ''); }
+    this.el.play().then(() => { this.on = true; }).catch(() => {});
+    for (const [k, fn] of Object.entries(handlers || {})) { try { navigator.mediaSession.setActionHandler(k, fn); } catch {} }
+  }
+  stop() { if (this.el) this.el.pause(); this.on = false; try { navigator.mediaSession.playbackState = 'none'; } catch {} }
+  update({ title, artist, len, left, paused }) {
+    if (!this.on || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Bloomodoro Worlds', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+      navigator.mediaSession.playbackState = paused ? 'paused' : 'playing';
+      if (len > 0) navigator.mediaSession.setPositionState({ duration: len / 1000, position: Math.min(len, Math.max(0, len - left)) / 1000, playbackRate: paused ? 0 : 1 });
+    } catch {}
+  }
 }

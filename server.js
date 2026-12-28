@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound } from './public/js/room.js';
 import { levelFromXp } from './public/js/progression.js';
 import { openStore } from './store.js';
+import webpush from 'web-push';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -18,6 +19,35 @@ const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('he
 if (!process.env.SESSION_SECRET) console.warn('SESSION_SECRET not set: sign-ins reset when the server restarts.');
 
 const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir: process.env.DATA_DIR || path.join(__dirname, 'data') });
+
+// ---------------------------------------------------------------- push alerts
+// Keys are made once and kept in the database, so nobody has to handle them.
+let vapid = await store.getMeta('vapid');
+if (!vapid) { vapid = webpush.generateVAPIDKeys(); await store.putMeta('vapid', vapid); }
+webpush.setVapidDetails(process.env.RENDER_EXTERNAL_URL || 'https://bloomodoro-worlds.onrender.com', vapid.publicKey, vapid.privateKey);
+const lastPush = new Map();
+async function pushTo(uid, payload) {
+  const u = await store.getUser(uid);
+  if (!u?.push?.length) return;
+  const now = Date.now();
+  if (now - (lastPush.get(uid) || 0) < 15000) return; // never more than one alert every 15 seconds
+  lastPush.set(uid, now);
+  for (const sub of [...u.push]) {
+    try { await webpush.sendNotification(sub, JSON.stringify(payload), { TTL: 600, urgency: 'high' }); }
+    catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { u.push = u.push.filter(x => x.endpoint !== sub.endpoint); store.putUser(u); } }
+  }
+}
+// alert people in a room who aren't looking at it right now
+function pushRoom(room, payload, exceptId) {
+  for (const m of room.members.values()) if (m.id !== exceptId && (!m.online || m.hidden)) pushTo(m.id, { ...payload, url: '/?room=' + room.id }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- community worlds
+const OFFICIAL = [
+  { id: 'jobhunt', name: 'Job Hunt HQ', theme: 'dunes', blurb: 'Apply, follow up and prep for interviews together.', prompt: 'Share an application you sent or a small win', settings: { focusMin: 50, shortMin: 10, longMin: 20, roundsBeforeLong: 3, autoNext: true } },
+  { id: 'studyhall', name: 'Study Hall', theme: 'frost', blurb: 'Classic 25 and 5 rounds for classes, courses and LeetCode.', prompt: 'What are you studying today?', settings: { focusMin: 25, shortMin: 5, longMin: 15, roundsBeforeLong: 4, autoNext: true } },
+  { id: 'deepwork', name: 'Deep Work Den', theme: 'tide', blurb: 'Long, quiet rounds for side projects and big tasks.', prompt: 'What are you building?', settings: { focusMin: 50, shortMin: 10, longMin: 20, roundsBeforeLong: 3, autoNext: true } },
+];
 
 // ---------------------------------------------------------------- auth
 const b64 = s => Buffer.from(s).toString('base64url');
@@ -88,6 +118,37 @@ app.get('/api/me', wrap(async (req, res) => {
   res.json({ user: publicUser(u) });
 }));
 
+async function authUser(req) {
+  const t = verify((req.get('authorization') || '').replace(/^Bearer /, ''));
+  return t ? await store.getUser(t.id) : null;
+}
+
+app.get('/api/worlds', wrap(async (req, res) => {
+  const seen = new Set(), out = [];
+  const add = (d, live) => {
+    if (!d || seen.has(d.id)) return; seen.add(d.id);
+    const members = live ? [...live.members.values()].filter(m => m.online) : [];
+    out.push({ id: d.id, name: d.name, theme: d.theme, official: !!d.official, blurb: d.official?.blurb || '', online: members.length, focusing: members.filter(m => m.status === 'focusing').length, totalMin: d.garden?.totalMin || 0 });
+  };
+  for (const o of OFFICIAL) { const r = rooms.get(o.id); add(r?.save(), r); }
+  for (const r of rooms.values()) if (r.isPublic) add(r.save(), r);
+  for (const d of await store.listRooms()) if (d.isPublic) add(d, rooms.get(d.id));
+  res.json({ worlds: out.slice(0, 30) });
+}));
+
+app.get('/api/push/key', (req, res) => res.json({ key: vapid.publicKey }));
+app.post('/api/push/subscribe', wrap(async (req, res) => {
+  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
+  const sub = req.body?.subscription;
+  if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) return res.status(400).json({ error: 'That alert setup looks incomplete.' });
+  u.push = [...(u.push || []).filter(x => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }].slice(-5);
+  store.putUser(u); res.json({ ok: true });
+}));
+app.post('/api/push/unsubscribe', wrap(async (req, res) => {
+  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
+  u.push = (u.push || []).filter(x => x.endpoint !== req.body?.endpoint); store.putUser(u); res.json({ ok: true });
+}));
+
 app.get('/healthz', (req, res) => res.send('ok'));
 app.get(/^\/r\/([A-Za-z0-9]{4,12})$/, (req, res) => res.redirect(302, '/?room=' + req.params[0].toLowerCase()));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
@@ -110,10 +171,19 @@ async function getRoom(id, create = null) {
   const saved = await store.getRoom(id);
   if (rooms.has(id)) return rooms.get(id); // created while we waited
   if (!saved && !create) return null;
-  const room = new RoomCore({ id, name: create?.name, theme: create?.theme, saved });
+  const room = new RoomCore({ id, name: create?.name, theme: create?.theme, saved, hostId: create?.hostId, isPublic: create?.isPublic, official: create?.official });
+  if (!saved && create?.settings) room.settings = { ...room.settings, ...create.settings };
   room.on((type, data) => {
     if (type === 'state') { io.to(id).emit('state', data); store.putRoom(room.save()); }
-    else if (type === 'fx') io.to(id).emit('fx', data);
+    else if (type === 'fx') {
+      io.to(id).emit('fx', data);
+      if (data.kind === 'paused') pushRoom(room, { title: `${data.name} paused the timer`, body: `${room.name} is on hold for everyone.` }, data.from);
+      else if (data.kind === 'resumed') pushRoom(room, { title: 'Back on', body: `${data.name} resumed the timer in ${room.name}.` }, data.from);
+      else if (data.chime === 'done') pushRoom(room, { title: 'Round done 🌸', body: `Break time in ${room.name}. Your garden grew.` });
+      else if (data.chime === 'start') pushRoom(room, { title: 'Focus time', body: `A new round started in ${room.name}.` });
+      else if (data.kind === 'nudge') pushTo(data.to, { title: `${data.name} nudged you`, body: 'Come back and focus together.', url: '/?room=' + room.id }).catch(() => {});
+      else if (data.kind === 'askPause') pushTo(data.to, { title: `${data.name} asked to pause`, body: 'Open the garden to pause for everyone.', url: '/?room=' + room.id }).catch(() => {});
+    }
     else if (type === 'move') io.to(id).emit('move', data);
     else if (type === 'focusDone') creditFocus(room, data).catch(e => console.error('credit', e));
   });
@@ -141,8 +211,34 @@ async function creditFocus(room, { minutes, members, groupSize }) {
   room.changed();
 }
 
+for (const o of OFFICIAL) {
+  const r = await getRoom(o.id, { name: o.name, theme: o.theme, settings: o.settings, official: { prompt: o.prompt, blurb: o.blurb } });
+  r.official = { prompt: o.prompt, blurb: o.blurb };
+}
+
 setInterval(() => { for (const r of rooms.values()) r.tick(); }, 500);
-setInterval(() => { for (const [id, r] of rooms) if (r.members.size === 0) { store.putRoom(r.save()); rooms.delete(id); } }, 5 * 60000);
+setInterval(() => { for (const [id, r] of rooms) if (r.members.size === 0 && !r.official) { store.putRoom(r.save()); rooms.delete(id); } }, 5 * 60000);
+
+// who is online, and where, so friends can find each other
+const userSockets = new Map(); // userId -> Set(socket)
+const where = new Map();       // userId -> roomId
+async function friendList(u) {
+  const list = [];
+  for (const id of u.friends || []) {
+    const f = await store.getUser(id); if (!f) continue;
+    const rid = where.get(id), r = rid && rooms.get(rid);
+    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), online: userSockets.has(id), roomId: rid || '', roomName: r?.name || '' });
+  }
+  const reqs = [];
+  for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f) reqs.push({ id, name: f.name }); }
+  return { friends: list, requests: reqs };
+}
+async function sendFriends(uid) {
+  const u = await store.getUser(uid); if (!u) return;
+  const data = await friendList(u);
+  for (const s of userSockets.get(uid) || []) s.emit('friends', data);
+}
+const tellFriends = async u => { for (const id of u.friends || []) if (userSockets.has(id)) await sendFriends(id); };
 
 io.on('connection', async socket => {
   const auth = verify(socket.handshake.auth?.token);
@@ -150,6 +246,8 @@ io.on('connection', async socket => {
   if (!user) { socket.emit('fatal', 'Please sign in again.'); socket.disconnect(true); return; }
   user.stats = { ...emptyStats(), ...user.stats };
   socket.data.userId = user.id;
+  if (!userSockets.has(user.id)) userSockets.set(user.id, new Set());
+  userSockets.get(user.id).add(socket);
   let room = null;
   let bucket = 20, last = Date.now();
   const limited = () => { const now = Date.now(); bucket = Math.min(20, bucket + (now - last) / 300); last = now; if (bucket < 1) return true; bucket -= 1; return false; };
@@ -161,7 +259,7 @@ io.on('connection', async socket => {
   on('create', async (opts = {}, ack) => {
     if (limited() || typeof ack !== 'function') return;
     const id = await newRoomId();
-    await getRoom(id, { name: String(opts.name || `${user.name}'s garden`).slice(0, 40), theme: THEMES.includes(opts.theme) ? opts.theme : 'meadow' });
+    await getRoom(id, { name: String(opts.name || `${user.name}'s garden`).slice(0, 40), theme: THEMES.includes(opts.theme) ? opts.theme : 'meadow', hostId: user.id, isPublic: !!opts.isPublic, settings: opts.quick ? { focusMin: 1, shortMin: 1 } : null });
     ack({ id });
   });
 
@@ -180,7 +278,9 @@ io.on('connection', async socket => {
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges });
     m.tz = +opts.tz || 0;
+    where.set(user.id, r.id);
     store.putUser(user);
+    tellFriends(user).catch(() => {});
     ack({ state: r.snapshot(), stats: user.stats, me: user.id });
   });
 
@@ -198,8 +298,47 @@ io.on('connection', async socket => {
     user.stats.feel[feel]++; store.putUser(user);
   });
 
-  on('leave', () => { if (room) { socket.leave(room.id); room.leave(user.id); room = null; } });
+  on('friends:get', async (_, ack) => typeof ack === 'function' && ack(await friendList(user)));
+  on('friend:add', async to => {
+    const t = await store.getUser(String(to)); if (!t || t.id === user.id) return;
+    user.friends ||= []; t.friendReqs ||= []; user.friendReqs ||= [];
+    if (user.friends.includes(t.id)) return;
+    if (user.friendReqs.includes(t.id)) { // they asked first: you're friends now
+      user.friendReqs = user.friendReqs.filter(x => x !== t.id);
+      user.friends.push(t.id); (t.friends ||= []).push(user.id);
+    } else if (!t.friendReqs.includes(user.id)) t.friendReqs = [...t.friendReqs, user.id].slice(-30);
+    store.putUser(user); store.putUser(t);
+    await sendFriends(user.id); await sendFriends(t.id);
+    for (const s of userSockets.get(t.id) || []) s.emit('friendRequest', { from: user.id, name: user.name });
+  });
+  on('friend:accept', async from => {
+    const f = await store.getUser(String(from)); if (!f || !(user.friendReqs || []).includes(f.id)) return;
+    user.friendReqs = user.friendReqs.filter(x => x !== f.id);
+    user.friends = [...new Set([...(user.friends || []), f.id])]; f.friends = [...new Set([...(f.friends || []), user.id])];
+    store.putUser(user); store.putUser(f);
+    await sendFriends(user.id); await sendFriends(f.id);
+  });
+  on('friend:decline', async from => { user.friendReqs = (user.friendReqs || []).filter(x => x !== String(from)); store.putUser(user); await sendFriends(user.id); });
+  on('friend:remove', async id => {
+    const f = await store.getUser(String(id));
+    user.friends = (user.friends || []).filter(x => x !== String(id)); store.putUser(user);
+    if (f) { f.friends = (f.friends || []).filter(x => x !== user.id); store.putUser(f); await sendFriends(f.id); }
+    await sendFriends(user.id);
+  });
+  on('tutorialDone', () => {
+    if (user.stats.tutorial) return;
+    user.stats.tutorial = true;
+    const before = levelFromXp(user.stats.xp || 0);
+    user.stats.xp = (user.stats.xp || 0) + 15;
+    store.putUser(user);
+    socket.emit('stats', user.stats);
+    socket.emit('progress', { fromLevel: before, toLevel: levelFromXp(user.stats.xp), newBadges: [], unlocks: [], bonus: 15 });
+  });
+
+  on('leave', () => { if (room) { socket.leave(room.id); room.leave(user.id); room = null; where.delete(user.id); tellFriends(user).catch(() => {}); } });
   on('disconnect', () => {
+    userSockets.get(user.id)?.delete(socket);
+    if (!userSockets.get(user.id)?.size) { userSockets.delete(user.id); where.delete(user.id); tellFriends(user).catch(() => {}); }
     if (!room) return;
     if (!socketsOf(room.id, user.id).length) room.drop(user.id);
   });

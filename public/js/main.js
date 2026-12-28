@@ -1,8 +1,8 @@
 import { World, THEME_INFO, AvatarPreview } from './world.js';
 import { createConnection, store } from './net.js';
-import { Sound } from './audio.js';
+import { Sound, MOODS as SOUND_MOODS, LockScreen } from './audio.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
-import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint } from './progression.js';
+import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor } from './progression.js';
 
 const APP = 'Bloomodoro Worlds';
 const $ = id => document.getElementById(id);
@@ -19,6 +19,7 @@ const ICONS = {
   close: svg('<path d="M18 6L6 18M6 6l12 12"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
   more: svg('<path d="M12 5v14M5 12h14"/>'),
+  board: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
 };
 const EMOJI = ['🌱', '🔥', '💛', '🍵', '🙌'];
 const EMOTES = [['wave', 'Wave'], ['cheer', 'Cheer'], ['dance', 'Dance'], ['hug', 'Hug'], ['water', 'Water'], ['sleep', 'Nap']];
@@ -28,6 +29,8 @@ const ACCENTS = ['#6b4f3a', '#2f5d62', '#6d3b55', '#b4472c', '#3b4a7a', '#f2f2f2
 const STARTER_COLORS = COSMETICS.color.filter(c => c.level === 1).map(c => c.id);
 
 const sound = new Sound();
+const lock = new LockScreen();
+let friendsData = { friends: [], requests: [] }, roundMarks = new Set(), lastXpShown = -1, lockTick = 0, coach = null;
 let conn, world, state = null, me = null, myStats = emptyStats();
 let lastPhase = null, unread = 0, wakeLock = null, installEvt = null, nearId = null;
 let profile = loadProfile();
@@ -42,7 +45,7 @@ const myLevel = () => levelInfo(myStats.xp || 0);
 // ------------------------------------------------------------------ boot
 
 async function boot() {
-  for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['moreBtn', 'more']]) $(id).innerHTML = ICONS[ic];
+  for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['moreBtn', 'more'], ['boardBtn', 'board'], ['boardClose', 'close']]) $(id).innerHTML = ICONS[ic];
   $('inviteBtn').innerHTML = ICONS.invite.replace('<svg', '<svg width="18" height="18"') + '<span>Invite</span>';
   try { world = makeWorld(); }
   catch (e) {
@@ -54,6 +57,7 @@ async function boot() {
   }
   world.setTheme('meadow');
   world.setGarden({ plants: samplePlants(), totalMin: 130 }, true);
+  sound.setMood(store.get('fg.mood') || 'world');
   conn = await createConnection();
   wireConnection();
   wireRoomUI();
@@ -72,7 +76,7 @@ async function boot() {
 class FlatWorld {
   constructor() { this.controls = { autoRotate: false }; this.quietNext = false; }
   setTheme(t) { document.body.dataset.world = t; }
-  setGarden() {} setMembers() {} moveMember() {} setPhase() {} emote() {} say() {} float() {} burst() {}
+  setGarden() {} setMembers() {} moveMember() {} setPhase() {} emote() {} say() {} float() {} burst() {} burstAt() {}
   walkMe() {} focusOn() {} setShift() {} nearby() { return null; }
 }
 
@@ -83,6 +87,7 @@ function makeWorld() {
       if (!fromKeys) world.walkMe(x, z);
       conn.act({ type: 'move', pos: [x, z] });
       hideWalkHint();
+      coachEvent('move');
     },
     onAvatarTap: id => state && openMember(id),
   });
@@ -167,7 +172,7 @@ function showLobby(invited) {
   $('createForm').onsubmit = async e => {
     e.preventDefault();
     sound.start();
-    try { enterRoom(await conn.create({ name: $('roomName').value.trim() || `${profile.name || 'Our'}'s garden`, theme: pick })); }
+    try { enterRoom(await conn.create({ name: $('roomName').value.trim() || `${profile.name || 'Our'}'s garden`, theme: pick, isPublic: $('makePublic').checked })); }
     catch (err) { toast(err.message); }
   };
   $('joinForm').onsubmit = e => {
@@ -177,6 +182,9 @@ function showLobby(invited) {
     sound.start();
     enterRoom(m[1].toLowerCase());
   };
+  renderTutorialBox();
+  loadFriends();
+  loadWorlds();
   const rec = conn.mode === 'live' ? (conn.user.rooms || []).slice().reverse() : [];
   const names = conn.user.roomNames || {};
   $('recent').innerHTML = rec.length ? '<p class="fine" style="width:100%">Jump back in</p>' + rec.map(r => `<button class="btn small" data-r="${esc(r)}">${esc(names[r] || r)}</button>`).join('') : '';
@@ -209,6 +217,8 @@ function wireConnection() {
   conn.on('state', s => applyState(s));
   conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); });
   conn.on('progress', p => onProgress(p));
+  conn.on('friends', f => { friendsData = f; renderFriends(); });
+  conn.on('friendRequest', f => toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
   conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
@@ -227,7 +237,12 @@ function applyState(s) {
   const online = s.members.filter(m => m.online);
   $('faces').innerHTML = online.slice(0, 5).map(m => `<button class="face" data-id="${esc(m.id)}" data-status="${esc(m.status)}" style="background:${esc(m.avatar.color)}" title="${esc(m.name)}">${esc((m.name[0] || '?').toUpperCase())}</button>`).join('') + (online.length > 5 ? `<span class="face more">+${online.length - 5}</span>` : '');
   $('faces').querySelectorAll('[data-id]').forEach(b => b.onclick = () => openMember(b.dataset.id));
+  $('boardBtn').hidden = !(s.official || s.isPublic);
+  if (!$('boardPanel').hidden) renderBoard();
   if (s.phase !== lastPhase) {
+    roundMarks = new Set(); lastXpShown = -1;
+    if (s.phase === 'focus') coachEvent('start');
+    if (s.phase === 'idle') lock.stop();
     if (s.phase === 'focus') {
       requestWake();
       // everyone's intention floats up as the round begins
@@ -263,12 +278,28 @@ function renderTimer() {
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min` : `Round ${state.round}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
   $('hint').textContent = ph === 'focus' ? (focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
-    : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : '';
+    : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
   $('intentRow').hidden = ph !== 'idle';
+  const isHost = state.hostId === me, official = !!state.official;
+  const host = state.members.find(m => m.id === state.hostId);
+  $('hostChip').textContent = official ? 'Community world' : isHost ? 'You’re the host' : host ? `Host: ${host.name}` : '';
   const btn = $('mainBtn');
   btn.className = 'btn big ' + (ph === 'break' ? 'break' : 'primary');
-  btn.textContent = ph === 'idle' ? 'Start focus' : paused ? 'Resume' : 'Pause';
-  $('skipBtn').hidden = ph === 'idle';
+  btn.disabled = false;
+  if (official) { btn.textContent = ph === 'break' ? 'Break time' : 'Focusing together'; btn.disabled = true; }
+  else if (isHost) btn.textContent = ph === 'idle' ? 'Start focus' : paused ? 'Resume' : 'Pause';
+  else if (ph === 'idle') { btn.textContent = `Waiting for ${host?.name || 'the host'}`; btn.disabled = true; }
+  else if (paused) { btn.textContent = `Paused by ${state.pausedBy || 'the host'}`; btn.disabled = true; }
+  else btn.textContent = 'Ask to pause';
+  $('skipBtn').hidden = ph === 'idle' || !isHost;
+  $('timerSettingsBtn').hidden = !isHost;
+  // make a pause impossible to miss
+  $('pausedBanner').hidden = !paused;
+  if (paused) $('pausedBanner').textContent = `Paused by ${state.pausedBy || 'the host'} for everyone`;
+  document.body.classList.toggle('isPaused', paused);
+  $('clock').classList.toggle('final', ph === 'focus' && !paused && left < 10500 && left > 0);
+  gamify(ph, paused, left, len, progress);
+  updateLock(ph, paused, left, len);
   document.title = ph === 'idle' ? APP : `${fmt(left)} · ${ph === 'focus' ? 'Focus' : 'Break'}`;
   // gentle nearby interaction during breaks
   const near = ph !== 'focus' ? world.nearby() : null;
@@ -280,7 +311,79 @@ function renderTimer() {
   }
 }
 setInterval(renderTimer, 250);
-addEventListener('pointerdown', () => { if (sound.ctx?.state === 'suspended') sound.ctx.resume(); });
+addEventListener('pointerdown', () => { if (sound.ctx?.state === 'suspended') sound.ctx.resume(); if (state && state.phase !== 'idle' && !lock.on && store.get('fg.lock') !== 'off') startLock(); });
+
+// ---------------------------------------------------------- rewards
+function gamify(ph, paused, left, len, progress) {
+  const box = $('xpLive');
+  if (ph !== 'focus') { box.hidden = true; return; }
+  const mins = Math.floor((len - left) / 60000);
+  const together = state.members.filter(m => m.online && m.status === 'focusing').length > 1;
+  const xp = xpFor(mins, together ? 2 : 1);
+  const roundsToday = Math.round((myStats.days?.[dayKey()] || 0) / Math.max(1, state.settings.focusMin));
+  box.hidden = false;
+  if (xp !== lastXpShown) {
+    box.innerHTML = `<span class="xpNum">+${xp} XP</span>${together ? '<span class="chipX">x1.2 together</span>' : ''}${roundsToday ? `<span class="chipX">round ${roundsToday + 1} today</span>` : ''}`;
+    if (lastXpShown >= 0 && xp > lastXpShown && !paused) { box.querySelector('.xpNum').classList.add('bump'); floatXp(xp - lastXpShown); }
+    lastXpShown = xp;
+  }
+  if (paused) return;
+  for (const [mark, text, emoji] of [[0.25, 'A quarter of the way', '🌱'], [0.5, 'Halfway there', '🌷'], [0.75, 'Almost there', '✨']]) {
+    if (progress >= mark && !roundMarks.has(mark)) {
+      roundMarks.add(mark);
+      if (progress - mark < 0.05) { milestone(`${emoji} ${text}`); sound.chime(0.05, true); world.burstAt(0, 1.2, 0, emoji, 5); }
+    }
+  }
+}
+function floatXp(n) {
+  const el = document.createElement('div'); el.className = 'xpFloat'; el.textContent = `+${n} XP`;
+  $('timerCard').appendChild(el); setTimeout(() => el.remove(), 1600);
+}
+function milestone(text) {
+  const m = $('milestone'); m.textContent = text; m.hidden = false;
+  m.classList.remove('show'); void m.offsetWidth; m.classList.add('show');
+  clearTimeout(m._t); m._t = setTimeout(() => (m.hidden = true), 2600);
+}
+function roundSummary(fx) {
+  const mins = state?.settings.focusMin || 25;
+  const together = (state?.members.filter(m => m.online).length || 1) > 1;
+  const xp = xpFor(mins, together ? 2 : 1);
+  const el = $('roundDone');
+  el.innerHTML = `<div class="rdCard"><div class="rdBloom">🌸</div><h2>Round complete</h2><div class="rdXp">+<span id="rdNum">0</span> XP</div><p>A new sprout is in your garden${together ? ', and you got the together bonus' : ''}.</p></div>`;
+  el.hidden = false; el.classList.remove('out');
+  confetti(90);
+  let n = 0; const step = Math.max(1, Math.round(xp / 30));
+  const iv = setInterval(() => { n = Math.min(xp, n + step); $('rdNum').textContent = n; if (n >= xp) clearInterval(iv); }, 35);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 3800);
+}
+function updateLock(ph, paused, left, len) {
+  if (ph === 'idle' || !lock.on) return;
+  if (Date.now() - lockTick < 1000) return;
+  lockTick = Date.now();
+  lock.update({ title: `${fmt(left)} left · ${paused ? 'Paused' : ph === 'focus' ? 'Focusing' : 'Break'}`, artist: `${state.name} · ${state.members.filter(m => m.online).length} here`, len, left, paused });
+}
+function startLock() {
+  lock.start({
+    pause: () => { if (state?.hostId === me) conn.act({ type: 'pause' }); else conn.act({ type: 'askPause' }); },
+    play: () => { if (state?.hostId === me && state.pausedLeft) conn.act({ type: 'resume' }); },
+  });
+}
+
+// a small confetti burst drawn on a canvas over everything
+function confetti(n = 120) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const c = $('confetti'), g = c.getContext('2d');
+  c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio; g.scale(devicePixelRatio, devicePixelRatio);
+  const colors = ['#f89b70', '#ffd55a', '#8fcf6a', '#ffb3c7', '#9fd3c7', '#c3b1e1'];
+  const parts = Array.from({ length: n }, () => ({ x: innerWidth / 2 + (Math.random() - 0.5) * 120, y: innerHeight * 0.45, vx: (Math.random() - 0.5) * 9, vy: -Math.random() * 11 - 4, r: Math.random() * 6 + 4, a: Math.random() * 6, va: (Math.random() - 0.5) * 0.3, c: colors[Math.floor(Math.random() * colors.length)], round: Math.random() < 0.4 }));
+  let t = 0;
+  const tick = () => {
+    g.clearRect(0, 0, innerWidth, innerHeight); t++;
+    for (const p of parts) { p.vy += 0.28; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.a += p.va; g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.fillStyle = p.c; g.globalAlpha = Math.max(0, 1 - t / 140); if (p.round) { g.beginPath(); g.arc(0, 0, p.r / 2, 0, 7); g.fill(); } else g.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); g.restore(); }
+    if (t < 140) requestAnimationFrame(tick); else g.clearRect(0, 0, innerWidth, innerHeight);
+  };
+  tick();
+}
 
 function renderLevel() {
   const lv = myLevel();
@@ -306,10 +409,21 @@ function handleFx(fx) {
   switch (fx.kind) {
     case 'system':
       addFeed(fx);
-      if (fx.chime === 'done') { sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); askReflection(); }
+      if (fx.chime === 'done') { sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
       if (fx.chime === 'start') { sound.start_(); if (document.hidden) notify(APP, fx.text); }
       break;
-    case 'react': world.float(fx.from, fx.emoji); sound.pop(); break;
+    case 'react': world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
+    case 'paused':
+      addFeed(fx); sound.nudge();
+      if (fx.from !== me) { toast(`${fx.name} paused the timer for everyone`, 'warm'); navigator.vibrate?.(80); notify('Timer paused', fx.text); }
+      break;
+    case 'resumed': addFeed(fx); if (fx.from !== me) { toast(`${fx.name} resumed the timer`); sound.start_(); } break;
+    case 'denied': if (fx.to === me) toast(fx.text); break;
+    case 'askPause':
+      if (fx.to === me) { sound.nudge(); toast(`${fx.name} asked to pause`, 'warm', { label: 'Pause for all', fn: () => conn.act({ type: 'pause' }) }); notify(`${fx.name} asked to pause`, 'Tap to open the garden.'); }
+      else if (fx.from === me) toast('Asked the host to pause');
+      break;
+    case 'post': if (!$('boardPanel').hidden) renderBoard(); else if (fx.from !== me) toast(`${fx.name} posted on the board`); break;
     case 'emote':
       world.emote(fx.from, fx.emote);
       if (fx.emote === 'cheer') world.float(fx.from, '🎉');
@@ -343,6 +457,7 @@ function handleFx(fx) {
       break;
     case 'levelup':
       world.emote(fx.from, 'levelup');
+      if (fx.from === me) confetti(160);
       if (fx.from !== me) { addFeed({ kind: 'system', text: `${fx.name} reached level ${fx.level}` }); }
       break;
   }
@@ -350,8 +465,10 @@ function handleFx(fx) {
 
 function onProgress(p) {
   renderLevel();
+  if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
   if (p.toLevel > p.fromLevel || p.unlocks.length || p.newBadges.length) {
     sound.done();
+    if (p.toLevel > p.fromLevel) confetti(180);
     const lv = myLevel();
     const unl = p.unlocks.map(u => `<li><b>${esc(u.label)}</b><span>${u.kind === 'pet' ? 'New friend' : u.kind === 'hat' ? 'Headwear' : 'Accessory'}</span></li>`).join('');
     const badges = p.newBadges.map(id => BADGES.find(b => b.id === id)).filter(Boolean).map(b => `<li><b>${esc(b.label)}</b><span>Milestone</span></li>`).join('');
@@ -404,7 +521,7 @@ setTimeout(hideWalkHint, 12000);
 // --------------------------------------------------------------- room UI
 function wireRoomUI() {
   $('emojiRow').innerHTML = EMOJI.map(e => `<button aria-label="Send ${e}">${e}</button>`).join('');
-  $('emojiRow').querySelectorAll('button').forEach((b, i) => b.onclick = () => { sound.start(); conn.act({ type: 'react', emoji: EMOJI[i] }); });
+  $('emojiRow').querySelectorAll('button').forEach((b, i) => b.onclick = () => { sound.start(); conn.act({ type: 'react', emoji: EMOJI[i] }); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); });
   $('tray').innerHTML = `<div class="emojis">${MORE_EMOJI.map(e => `<button data-x="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>
     <div class="emotes">${EMOTES.map(([k, l]) => `<button class="btn" data-e="${k}">${l}</button>`).join('')}<button class="btn" id="thoughtBtn">Share a thought</button></div>`;
   $('tray').querySelectorAll('[data-x]').forEach(b => b.onclick = () => conn.act({ type: 'react', emoji: b.dataset.x }));
@@ -417,7 +534,9 @@ function wireRoomUI() {
   $('mainBtn').onclick = () => {
     sound.start();
     if (!state) return;
-    if (state.phase === 'idle') { if ($('intentIn').value.trim()) conn.act({ type: 'intent', text: $('intentIn').value }); conn.act({ type: 'start' }); }
+    if (state.official) return;
+    if (state.hostId !== me) { if (state.phase !== 'idle' && !state.pausedLeft) conn.act({ type: 'askPause' }); return; }
+    if (state.phase === 'idle') { if ($('intentIn').value.trim()) conn.act({ type: 'intent', text: $('intentIn').value }); conn.act({ type: 'start' }); startLock(); }
     else conn.act({ type: state.pausedLeft ? 'resume' : 'pause' });
     if ('Notification' in window && Notification.permission === 'default' && !store.get('fg.notify')) {
       Notification.requestPermission().then(p => store.set('fg.notify', p === 'granted' ? 'on' : 'off')).catch(() => {});
@@ -426,13 +545,18 @@ function wireRoomUI() {
   $('skipBtn').onclick = () => confirmDlg('Skip ahead?', state.phase === 'focus' ? 'Skipping moves everyone to a break, and this round won’t grow the garden.' : 'This ends the break for everyone.', 'Skip', () => conn.act({ type: 'skip' }));
   $('timerSettingsBtn').onclick = openTimerSettings;
   $('inviteBtn').onclick = invite;
-  $('leaveBtn').onclick = () => { conn.leave(); state = null; me = null; world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
+  $('leaveBtn').onclick = () => { conn.leave(); lock.stop(); endCoach(true); state = null; me = null; $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
   $('soundBtn').onclick = openSound;
   $('levelBtn').onclick = openJourney;
   $('goalChip').onclick = openJourney;
   $('menuBtn').onclick = openMenu;
-  $('chatBtn').onclick = () => { $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
+  $('chatBtn').onclick = () => { $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
   $('feedClose').onclick = () => ($('feed').hidden = true);
+  $('boardBtn').onclick = () => { $('boardPanel').hidden = !$('boardPanel').hidden; $('feed').hidden = true; renderBoard(); };
+  $('boardClose').onclick = () => ($('boardPanel').hidden = true);
+  $('postForm').onsubmit = e => { e.preventDefault(); const v = $('postInput').value.trim(); if (v) conn.act({ type: 'post', text: v }); $('postInput').value = ''; };
+  $('coachNext').onclick = () => coachNext();
+  $('coachSkip').onclick = () => { endCoach(); };
   $('chatForm').onsubmit = e => { e.preventDefault(); const v = $('chatInput').value.trim(); if (v) conn.act({ type: 'chat', text: v }); $('chatInput').value = ''; };
 }
 
@@ -472,7 +596,8 @@ function openMember(id) {
     ${m.intent ? `<p class="intentQuote">Working on: “${esc(m.intent)}”</p>` : ''}${pet ? `<p class="fine">Walking with ${esc(pet.label)}</p>` : ''}
     ${isMe ? `<div class="field">Your mood<div class="chips">${MOODS.map(x => `<button type="button" class="chip" data-m="${x}" aria-pressed="${x === (m.mood || '')}">${x || 'None'}</button>`).join('')}</div></div>
       <div class="dlgFoot"><button class="btn" type="button" id="dressBtn">Dress up</button><button class="btn primary">Done</button></div>`
-    : `<div class="dlgFoot" style="justify-content:stretch"><button type="button" class="btn primary" id="nudgeBtn">Nudge to focus</button><button type="button" class="btn" id="hfBtn">High five</button><button type="button" class="btn" id="loveBtn">Send 💛</button></div>`}`, b => {
+    : `<div class="dlgFoot" style="justify-content:stretch"><button type="button" class="btn primary" id="nudgeBtn">Nudge to focus</button><button type="button" class="btn" id="hfBtn">High five</button><button type="button" class="btn" id="loveBtn">Send 💛</button></div>
+      <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}</div>`}`, b => {
     if (isMe) {
       b.querySelectorAll('[data-m]').forEach(c => c.onclick = () => { conn.act({ type: 'mood', mood: c.dataset.m }); dlg.close(); });
       b.querySelector('#dressBtn').onclick = () => openAvatar();
@@ -480,6 +605,8 @@ function openMember(id) {
       b.querySelector('#nudgeBtn').onclick = () => { conn.act({ type: 'nudge', to: id }); dlg.close(); };
       b.querySelector('#hfBtn').onclick = () => { conn.act({ type: 'highfive', to: id }); dlg.close(); };
       b.querySelector('#loveBtn').onclick = () => { conn.act({ type: 'react', emoji: '💛' }); world.float(id, '💛'); dlg.close(); };
+      b.querySelector('#friendBtn')?.addEventListener('click', () => { conn.friend('add', id); toast(`Friend request sent to ${m.name}`); dlg.close(); });
+      b.querySelector('#hostBtn')?.addEventListener('click', () => confirmDlg(`Make ${m.name} the host?`, 'They’ll control the timer for everyone, and you won’t be able to change it.', 'Make host', () => conn.act({ type: 'transfer', to: id })));
     }
   });
 }
@@ -530,7 +657,7 @@ function openAvatar() {
 
 function openTimerSettings() {
   const s = state.settings;
-  dialog(`<h2>Timer</h2><p>Changes apply to everyone in this garden.</p>
+  dialog(`<h2>Timer</h2><p>You’re the host, so changes here apply to everyone in this garden.</p>
     <div class="chips">${[[25, 5, 'Classic'], [50, 10, 'Deep'], [15, 3, 'Quick'], [90, 15, 'Marathon']].map(([f, b, l]) => `<button type="button" class="chip" data-f="${f}" data-b="${b}">${l} ${f}/${b}</button>`).join('')}</div>
     <div class="grid2">
       <label class="field">Focus (min)<input id="fMin" type="number" inputmode="numeric" min="1" max="120" value="${s.focusMin}"></label>
@@ -542,7 +669,7 @@ function openTimerSettings() {
     <div class="dlgFoot"><button class="btn" type="button" id="resetBtn">Reset timer</button><button class="btn primary" type="button" id="okBtn">Save</button></div>`, b => {
     b.querySelectorAll('[data-f]').forEach(c => c.onclick = () => { b.querySelector('#fMin').value = c.dataset.f; b.querySelector('#sMin').value = c.dataset.b; });
     b.querySelector('#okBtn').onclick = () => { conn.act({ type: 'settings', settings: { focusMin: b.querySelector('#fMin').value, shortMin: b.querySelector('#sMin').value, longMin: b.querySelector('#lMin').value, roundsBeforeLong: b.querySelector('#rnd').value, autoNext: b.querySelector('#autoNext').checked } }); dlg.close(); };
-    b.querySelector('#resetBtn').onclick = () => { conn.act({ type: 'reset' }); dlg.close(); };
+    b.querySelector('#resetBtn').onclick = () => confirmDlg('Reset the timer for everyone?', 'This stops the current round for everyone in the garden, and it won’t count toward anyone’s garden or XP.', 'Reset for everyone', () => conn.act({ type: 'reset' }));
   });
 }
 
@@ -555,13 +682,102 @@ function openWorlds() {
 function updateSoundBtn() { $('soundBtn').innerHTML = sound.on ? ICONS.soundOn : ICONS.soundOff; }
 function openSound() {
   const L = sound.levels;
-  dialog(`<h2>Cozy sounds</h2><p>Mix your own corner. Only you hear these.</p>
+  dialog(`<h2>Sounds and music</h2><p>Pick a mood for your own corner. Only you hear it.</p>
     <label class="toggle"><input type="checkbox" id="sOn" ${sound.on ? 'checked' : ''}> Sounds on</label>
-    ${[['ambience', 'World'], ['rain', 'Rain'], ['fire', 'Fireplace'], ['chimes', 'Chimes']].map(([k, l]) => `<label class="slider">${l}<input type="range" min="0" max="1" step="0.05" value="${L[k]}" data-k="${k}"></label>`).join('')}
+    <div class="moods">${SOUND_MOODS.map(m => `<button type="button" class="mood m-${m.id}" data-mood="${m.id}" aria-pressed="${m.id === sound.mood}"><b>${esc(m.label)}</b><span>${esc(m.text)}</span></button>`).join('')}</div>
+    <label class="slider">Music<input type="range" min="0" max="1" step="0.05" value="${sound.musicVol}" id="musicVol"></label>
+    <details class="mix"><summary>Fine-tune the mix</summary>
+    ${[['ambience', 'World'], ['rain', 'Rain'], ['fire', 'Fireplace'], ['chimes', 'Chimes']].map(([k, l]) => `<label class="slider">${l}<input type="range" min="0" max="1" step="0.05" value="${L[k]}" data-k="${k}"></label>`).join('')}</details>
+    <label class="toggle"><input type="checkbox" id="lockOn" ${store.get('fg.lock') !== 'off' ? 'checked' : ''}> Show the timer on my lock screen</label>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
+    const turnOn = () => { if (!sound.on) { sound.setOn(true); store.set('fg.sound', 'on'); b.querySelector('#sOn').checked = true; updateSoundBtn(); } };
     b.querySelector('#sOn').onchange = e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); sound.setTheme(state?.theme || 'meadow'); };
-    b.querySelectorAll('[data-k]').forEach(r => r.oninput = () => { if (!sound.on) { sound.setOn(true); b.querySelector('#sOn').checked = true; updateSoundBtn(); } sound.setLevel(r.dataset.k, +r.value); });
+    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); sound.setMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelectorAll('[data-k]').forEach(r => (r.value = sound.levels[r.dataset.k])); });
+    b.querySelector('#musicVol').oninput = e => { turnOn(); sound.setMusicVol(+e.target.value); };
+    b.querySelectorAll('[data-k]').forEach(r => r.oninput = () => { turnOn(); sound.setLevel(r.dataset.k, +r.value); });
+    b.querySelector('#lockOn').onchange = e => { store.set('fg.lock', e.target.checked ? 'on' : 'off'); if (e.target.checked && state && state.phase !== 'idle') startLock(); else lock.stop(); };
   });
+}
+
+// ------------------------------------------------------- board, friends, worlds
+function renderBoard() {
+  if (!state) return;
+  $('boardTitle').textContent = state.official ? `${state.name} board` : 'Community board';
+  $('boardPrompt').textContent = state.official?.prompt || 'Share a win or what you’re working on';
+  $('postInput').placeholder = state.official?.prompt || 'Share a win or what you’re working on';
+  const posts = state.board || [];
+  $('boardList').innerHTML = posts.length ? posts.map(p => `<li><div><b>${esc(p.name)}</b><span class="when">${ago(p.at)}</span></div><p>${esc(p.text)}</p><button type="button" class="cheer${p.cheers.includes(me) ? ' on' : ''}" data-id="${esc(p.id)}">🎉 ${p.cheers.length || ''}</button></li>`).join('') : '<li class="empty">Nothing here yet. Be the first to post.</li>';
+  $('boardList').querySelectorAll('[data-id]').forEach(b => b.onclick = () => { conn.act({ type: 'cheerPost', id: b.dataset.id }); b.classList.add('on', 'pop'); });
+}
+function ago(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; }
+
+async function loadFriends() { try { friendsData = await conn.friends(); } catch {} renderFriends(); }
+function renderFriends() {
+  const box = $('friendsBox'); if (!box || $('lobby').hidden) return;
+  const { friends, requests } = friendsData;
+  if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Tap someone’s name in a world to add them as a friend. You’ll see when they’re online and can hop into their world.</p>`; return; }
+  box.innerHTML = `<h2>Friends</h2>
+    ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
+    ${friends.sort((a, b) => b.online - a.online).map(f => `<div class="friend"><span class="face" style="background:${esc(f.color)}">${esc((f.name[0] || '?').toUpperCase())}</span><div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online') : 'Away'} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small" data-join="${esc(f.roomId)}">Join</button>` : ''}</div>`).join('')}`;
+  box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
+  box.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => conn.friend('decline', b.dataset.dec));
+  box.querySelectorAll('[data-join]').forEach(b => b.onclick = () => enterRoom(b.dataset.join));
+}
+
+async function loadWorlds() {
+  const box = $('worldsBox'); if (!box) return;
+  const worlds = await conn.worlds();
+  const locked = !myStats.tutorial;
+  box.innerHTML = `<h2>Community worlds</h2>
+    ${locked ? '<p class="fine lockNote">Finish the 1-minute tutorial above to unlock these.</p>' : ''}
+    <div class="commWorlds${locked ? ' locked' : ''}">${worlds.map(w => `<button type="button" class="cw w-${esc(w.theme)}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><b>${esc(w.name)}</b><span>${esc(w.blurb || 'Made by the community')}</span><small>${w.online ? `${w.online} here · ${w.focusing} focusing` : 'Quiet right now'}</small></button>`).join('')}</div>`;
+  box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => enterRoom(b.dataset.w));
+}
+
+// ------------------------------------------------------------ tutorial
+function renderTutorialBox() {
+  const box = $('tutorialBox');
+  if (myStats.tutorial) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="tutCard"><b>Plant your first world</b><p>A one-minute warm-up: walk around, start a tiny round, and watch your garden grow. It unlocks community worlds.</p><button class="btn primary wide" id="tutStart">Start the tutorial</button></div>`;
+  $('tutStart').onclick = async () => {
+    sound.start();
+    try { const id = await conn.create({ name: `${profile.name || 'My'}'s world`, theme: 'meadow', quick: true }); coach = { step: 0 }; await enterRoom(id); showCoach(); }
+    catch (e) { toast(e.message); }
+  };
+}
+const COACH = [
+  { text: 'This little one is you. Tap the ground to walk around.', until: 'move' },
+  { text: 'Type what you’re focusing on, then press Start focus. This warm-up round lasts just 1 minute.', until: 'start' },
+  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Send a reaction from the bar below.', until: 'react' },
+  { text: 'Lovely. Stay with it until the round ends to grow your first plant.', until: 'done' },
+];
+function showCoach() {
+  if (!coach) return;
+  const c = COACH[coach.step];
+  if (!c) return endCoach();
+  $('coach').hidden = false;
+  $('coachStep').textContent = `${coach.step + 1} of ${COACH.length}`;
+  $('coachText').textContent = c.text;
+  $('coachNext').hidden = !!c.until && c.until !== 'move';
+  $('coachNext').textContent = c.until === 'move' ? 'Skip this step' : 'Next';
+  document.body.dataset.coach = c.until || '';
+}
+function coachNext() { if (!coach) return; coach.step++; showCoach(); }
+function coachEvent(ev) {
+  if (!coach) return;
+  const i = COACH.findIndex((c, k) => k >= coach.step && c.until === ev);
+  if (i >= 0) { coach.step = i + 1; showCoach(); }
+}
+function endCoach(quiet) {
+  if (!coach) { $('coach').hidden = true; return; }
+  const finished = coach.step >= COACH.length;
+  coach = null; $('coach').hidden = true; delete document.body.dataset.coach;
+  if (quiet) return;
+  conn.tutorialDone();
+  myStats.tutorial = true;
+  // back to normal round lengths for the next time
+  if (state?.hostId === me) conn.act({ type: 'settings', settings: { focusMin: 25, shortMin: 5, longMin: 15, roundsBeforeLong: 4, autoNext: false } });
+  setTimeout(() => { milestone('🌍 Community worlds unlocked'); toast('Community worlds are open. Find Job Hunt HQ, Study Hall and Deep Work Den back on the start screen.', 'warm'); }, finished ? 4200 : 100);
 }
 
 function weekData() {
@@ -624,20 +840,23 @@ function openMenu() {
     <div class="menuList">
       <button type="button" class="btn" id="mAvatar">Your character and pet</button>
       <button type="button" class="btn" id="mJourney">Your journey and stats</button>
-      <button type="button" class="btn" id="mWorld">Move to another world</button>
-      <button type="button" class="btn" id="mTimer">Timer lengths</button>
+      ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mWorld">Move to another world</button>' : ''}
+      ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mTimer">Timer lengths</button>' : ''}
       <button type="button" class="btn" id="mCheer">Cheer everyone on</button>
       <button type="button" class="btn" id="mUnlocks">What the garden grows next</button>
-      <button type="button" class="btn" id="mRename">Rename this garden</button>
+      ${state.hostId === me && !state.official ? `<button type="button" class="btn" id="mRename">Rename this garden</button><button type="button" class="btn" id="mPublic">${state.isPublic ? 'Make this world private' : 'List this world in community worlds'}</button>` : ''}
+      <button type="button" class="btn" id="mAlerts">Get alerts when I’m away</button>
       ${'Notification' in window ? `<button type="button" class="btn" id="mNotify">${store.get('fg.notify') === 'on' ? 'Turn off nudge alerts' : 'Alert me when nudged'}</button>` : ''}
       ${!standalone ? `<button type="button" class="btn" id="mInstall">Add to Home Screen</button>` : ''}
     </div><div class="dlgFoot"><button class="btn primary">Close</button></div>`, b => {
     b.querySelector('#mAvatar').onclick = openAvatar;
     b.querySelector('#mJourney').onclick = openJourney;
-    b.querySelector('#mWorld').onclick = openWorlds;
-    b.querySelector('#mTimer').onclick = openTimerSettings;
+    b.querySelector('#mWorld')?.addEventListener('click', openWorlds);
+    b.querySelector('#mTimer')?.addEventListener('click', openTimerSettings);
     b.querySelector('#mCheer').onclick = () => { conn.act({ type: 'cheerAll' }); dlg.close(); };
-    b.querySelector('#mRename').onclick = () => dialog(`<h2>Rename garden</h2><input id="rn" maxlength="40" value="${esc(state.name)}"><div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="okBtn">Save</button></div>`, x => x.querySelector('#okBtn').onclick = () => { conn.act({ type: 'rename', name: x.querySelector('#rn').value }); dlg.close(); });
+    b.querySelector('#mPublic')?.addEventListener('click', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });
+    b.querySelector('#mAlerts').onclick = async () => { try { await conn.enablePush(); toast('Alerts on. You’ll hear about pauses, round ends and nudges while you’re away.'); } catch (e) { toast(e.message); } dlg.close(); };
+    b.querySelector('#mRename')?.addEventListener('click', () => dialog(`<h2>Rename garden</h2><input id="rn" maxlength="40" value="${esc(state.name)}"><div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="okBtn">Save</button></div>`, x => x.querySelector('#okBtn').onclick = () => { conn.act({ type: 'rename', name: x.querySelector('#rn').value }); dlg.close(); }));
     b.querySelector('#mNotify')?.addEventListener('click', async () => {
       if (store.get('fg.notify') === 'on') { store.set('fg.notify', 'off'); toast('Nudge alerts off'); }
       else { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); toast(p === 'granted' ? 'You’ll get an alert when someone nudges you.' : 'Alerts are blocked in this browser’s settings.'); }

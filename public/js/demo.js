@@ -8,6 +8,11 @@ const FRIENDS = [
   { id: 'bot-milo', name: 'Milo', level: 5, avatar: { color: '#f6c177', accent: '#7a4b2a', hat: 'beanie', extra: 'backpack', pet: 'chick', shape: 'tall', face: 'sleepy' } },
   { id: 'bot-saffron', name: 'Saffron', level: 10, avatar: { color: '#e8a0bf', accent: '#6d3b55', hat: 'bunny', extra: 'glasses', pet: 'fox', shape: 'tiny', face: 'wink' } },
 ];
+const COMMUNITY = [
+  { id: 'jobhunt', name: 'Job Hunt HQ', theme: 'dunes', official: true, blurb: 'Apply, follow up and prep for interviews together.', prompt: 'Share an application you sent or a small win' },
+  { id: 'studyhall', name: 'Study Hall', theme: 'frost', official: true, blurb: 'Classic 25 and 5 rounds for classes, courses and LeetCode.', prompt: 'What are you studying today?' },
+  { id: 'deepwork', name: 'Deep Work Den', theme: 'tide', official: true, blurb: 'Long, quiet rounds for side projects and big tasks.', prompt: 'What are you building?' },
+];
 const INTENTS = ['finishing chapter 4', 'portfolio landing page', 'reading for class', 'inbox zero', 'sketching ideas'];
 const THOUGHTS = ['almost done with this chapter', 'tea refill after this one', 'this bug is mine', 'slow and steady', 'one more page', 'brain is warming up', 'writing the intro'];
 const CHATS = ['let’s gooo', 'focusing with you all is so nice', 'I’ll water the tulips', 'see you at the break!', 'brb grabbing tea', 'the garden looks so good'];
@@ -48,14 +53,21 @@ export class DemoConnection {
   async join(roomId, profile) {
     this.stop();
     let saved = null;
-    try { saved = JSON.parse(this.store.get('fg.demoRoom')); } catch {}
-    const r = new RoomCore({ id: roomId, name: this.pendingOpts?.name || 'Our cozy garden', theme: this.pendingOpts?.theme || saved?.theme || 'meadow', saved: saved && { ...saved, name: this.pendingOpts?.name || saved.name } });
+    const comm = COMMUNITY.find(c => c.id === roomId);
+    try { if (!comm) saved = JSON.parse(this.store.get('fg.demoRoom')); } catch {}
+    const r = comm
+      ? new RoomCore({ id: roomId, name: comm.name, theme: comm.theme, official: { prompt: comm.prompt, blurb: comm.blurb } })
+      : new RoomCore({ id: roomId, name: this.pendingOpts?.name || saved?.name || 'Our cozy garden', theme: this.pendingOpts?.theme || saved?.theme || 'meadow', saved: saved && { ...saved, name: this.pendingOpts?.name || saved.name }, hostId: this.user.id });
+    if (!comm) r.hostId = this.user.id;
+    if (comm) r.board = [{ id: 'b1', uid: 'bot-milo', name: 'Milo', text: comm.id === 'jobhunt' ? 'Sent 3 applications and one follow-up 🙌' : comm.id === 'studyhall' ? 'Linear algebra, chapter 5' : 'Shipping the settings page', at: Date.now() - 600000, cheers: ['bot-juniper'] }];
     // Short rounds in the demo so the garden visibly grows while you look.
     if (!saved) r.settings = { ...r.settings, focusMin: 2, shortMin: 1, longMin: 2 };
+    if (this.pendingOpts?.quick) r.settings = { ...r.settings, focusMin: 1, shortMin: 1 };
+    this.pendingOpts = null;
     if (!saved) seedGarden(r);
     this.room = r;
     r.on((type, data) => {
-      if (type === 'state') { this.fire('state', data); this.store.set('fg.demoRoom', JSON.stringify(r.save())); }
+      if (type === 'state') { this.fire('state', data); if (!comm) this.store.set('fg.demoRoom', JSON.stringify(r.save())); }
       else if (type === 'fx') { this.fire('fx', data); this.botsReact(data); }
       else if (type === 'move') this.fire('move', data);
       else if (type === 'focusDone' && data.members.includes(this.user.id)) {
@@ -85,6 +97,12 @@ export class DemoConnection {
   stop() { this.timers.forEach(t => { clearInterval(t); clearTimeout(t); }); this.timers = []; }
   leave() { this.stop(); this.room = null; }
 
+  tutorialDone() { if (this.user.stats.tutorial) return; this.user.stats.tutorial = true; const from = levelFromXp(this.user.stats.xp || 0); this.user.stats.xp = (this.user.stats.xp || 0) + 15; this.saveUser(); this.fire('stats', this.user.stats); this.fire('progress', { fromLevel: from, toLevel: levelFromXp(this.user.stats.xp), newBadges: [], unlocks: [], bonus: 15 }); }
+  friend() {}
+  async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, level: f.level, online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '' })), requests: [] }; }
+  async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
+  async enablePush() { throw new Error('Alerts work once you open the real app from your Home Screen.'); }
+  async disablePush() {}
   setGoal(min) { this.user.stats.goal = Math.round(min); this.saveUser(); this.fire('stats', this.user.stats); }
   reflect(feel) { const f = this.user.stats.feel ||= { great: 0, okay: 0, meh: 0 }; f[feel] = (f[feel] || 0) + 1; this.saveUser(); }
 

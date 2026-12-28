@@ -106,6 +106,8 @@ class LiveConnection extends Emitter {
     s.on('move', mv => this.fire('move', mv));
     s.on('stats', st => this.fire('stats', st));
     s.on('progress', pr => this.fire('progress', pr));
+    s.on('friends', f => this.fire('friends', f));
+    s.on('friendRequest', f => this.fire('friendRequest', f));
     s.on('fatal', msg => this.fire('fatal', msg));
     if (!s.connected) await new Promise((ok, fail) => { s.once('connect', ok); setTimeout(() => fail(new Error('Could not reach the garden server.')), 12000); });
     return s;
@@ -142,5 +144,26 @@ class LiveConnection extends Emitter {
   leave() { this.socket?.emit('leave'); this.roomId = null; }
   act(msg) { this.socket?.emit('act', msg); }
   setGoal(min) { this.socket?.emit('goal', min); }
+  tutorialDone() { this.socket?.emit('tutorialDone'); }
+  friend(action, id) { this.socket?.emit('friend:' + action, id); }
+  async friends() { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friends:get', null, (err, v) => r(err ? { friends: [], requests: [] } : v))); }
+  async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
+
+  // Phone and desktop alerts for when the app isn't open (Home Screen app on iPhone).
+  async enablePush() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error(/iphone|ipad/i.test(navigator.userAgent) ? 'On iPhone, add Bloomodoro to your Home Screen first, then turn alerts on from there.' : 'This browser can’t show alerts.');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Alerts are turned off for this site in your settings.');
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await this.api('/api/push/key');
+    const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - key.length % 4) % 4)), c => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    await this.api('/api/push/subscribe', { subscription: sub.toJSON() });
+    return true;
+  }
+  async disablePush() {
+    const reg = await navigator.serviceWorker?.ready; const sub = await reg?.pushManager.getSubscription();
+    if (sub) { await this.api('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+  }
   reflect(feel) { this.socket?.emit('reflect', feel); }
 }
