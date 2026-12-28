@@ -33,6 +33,8 @@ export const COSMETICS = {
     { id: 'cat', label: 'Cat ears', level: 2 },
     { id: 'bunny', label: 'Bunny ears', level: 4 },
     { id: 'mushroom', label: 'Mushroom hat', badge: 'nightowl' },
+    { id: 'beret', label: 'Painter beret', badge: 'streak3' },
+    { id: 'wizard', label: 'Starry wizard hat', badge: 'deep' },
     { id: 'halo', label: 'Halo', level: 10 },
     { id: 'crown', label: 'Crown', level: 15 },
   ],
@@ -40,6 +42,7 @@ export const COSMETICS = {
     { id: 'none', label: 'None', level: 1 },
     { id: 'glasses', label: 'Round glasses', level: 1 },
     { id: 'backpack', label: 'Backpack', level: 1 },
+    { id: 'flowerpin', label: 'First-bloom pin', badge: 'first' },
     { id: 'scarf', label: 'Cozy scarf', badge: 'together' },
     { id: 'cape', label: 'Little cape', level: 6 },
     { id: 'headphones', label: 'Headphones', badge: 'tenhours' },
@@ -56,6 +59,7 @@ export const COSMETICS = {
     { id: 'bunny', label: 'Bun the bunny', level: 5 },
     { id: 'fox', label: 'Ember the fox', level: 8 },
     { id: 'sprite', label: 'Glim the sprite', badge: 'earlybird' },
+    { id: 'owl', label: 'Hoot the owl', badge: 'nightowl' },
     { id: 'turtle', label: 'Shelly the turtle', badge: 'streak7' },
     { id: 'dragon', label: 'Puff the dragonlet', level: 12 },
   ],
@@ -71,6 +75,17 @@ export const BADGES = [
   { id: 'deep', label: 'Deep work', text: 'Focus 3 hours in one day' },
   { id: 'tenhours', label: 'Ten hours', text: 'Reach 10 hours in total' },
 ];
+
+// What each milestone gives you, so the app can say exactly what's new and where.
+export function rewardsFor(badgeId) {
+  const out = [];
+  for (const [kind, list] of Object.entries(COSMETICS)) for (const c of list) if (c.badge === badgeId) out.push({ kind, ...c });
+  return out;
+}
+
+// Listing a world for everyone is earned: it keeps community worlds friendly.
+export const PUBLIC_WORLD_LEVEL = 12;
+export const PUBLIC_WORLD_LIMIT = 2;
 
 export function isUnlocked(kind, id, level, badges = []) {
   const item = COSMETICS[kind]?.find(c => c.id === id);

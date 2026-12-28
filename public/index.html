@@ -6,7 +6,7 @@
 <title>Bloomodoro Worlds</title>
 <meta name="claude:search" content="Bloomodoro Worlds is a cozy shared pomodoro timer where friends focus together on a tiny 3D world. Each character, with an optional pet, tends a garden that grows with every focus round, and focusing earns levels, cosmetics and pets. Friends send reactions, emotes, thoughts, high fives, nudges and chat. It looks like a soft low-poly island game with four worlds and gentle ambient sounds.">
 <meta name="description" content="Tiny worlds that grow when you focus together.">
-<meta name="theme-color" content="#f7c9a9">
+<meta name="theme-color" content="#f3d9c6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,10 +14,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css">
+<link rel="preload" href="fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css?v=__V__">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -59,7 +58,7 @@
       <form id="createForm">
         <input id="roomName" maxlength="40" placeholder="Name it, like Sunday study club">
         <div class="worlds" id="worldPick"></div>
-        <label class="toggle"><input type="checkbox" id="makePublic"> List it in community worlds so anyone can join</label>
+        <label class="toggle"><input type="checkbox" id="makePublic"> <span id="publicLabel">List it in community worlds so anyone can join</span></label>
         <button class="btn primary wide" type="submit">Plant a new world</button>
       </form>
       <h2>Join a friend</h2>
@@ -140,6 +139,6 @@
 <dialog id="dlg"><form method="dialog" class="dlgInner"><div id="dlgBody"></div></form></dialog>
 <div id="toasts" aria-live="polite"></div>
 
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=__V__"></script>
 </body>
 </html>

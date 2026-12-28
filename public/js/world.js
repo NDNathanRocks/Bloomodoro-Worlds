@@ -150,6 +150,9 @@ class Avatar {
       const want = Math.atan2(this.taskPlant.position.x - this.pos.x, this.taskPlant.position.z - this.pos.y);
       this.heading += Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) * Math.min(1, dt * 6);
     }
+    // step around the big flower bed in the middle
+    const rr = this.pos.length();
+    if (rr < 1.9) { if (rr < 0.01) this.pos.set(1.9, 0); else this.pos.multiplyScalar(1.9 / rr); }
     this.group.position.set(this.pos.x, this.world.groundY(this.pos.x, this.pos.y), this.pos.y);
     this.group.rotation.y = this.heading;
     const inner = this.inner;
@@ -225,6 +228,13 @@ function buildHat(kind, accent, color) {
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 10, 0, TAU, 0, Math.PI / 2), M('#e05a4f')); cap.scale.y = 0.75; cap.position.y = -0.12;
     g.add(cap);
     for (let i = 0; i < 6; i++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), M('#fffaf0')); const a = i * 1.1; d.position.set(Math.cos(a) * 0.3, 0.05 + (i % 2) * 0.08, Math.sin(a) * 0.3); g.add(d); }
+  } else if (kind === 'beret') {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.36, 0.12, 20), M('#c8553d')); b.position.set(0.04, -0.02, 0); b.rotation.z = -0.18; g.add(b);
+    const n = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.08, 6), M('#8f3a2a')); n.position.set(0.02, 0.08, 0); g.add(n);
+  } else if (kind === 'wizard') {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.75, 16), M('#3f3d7a')); c.position.y = 0.26; c.rotation.z = 0.12; g.add(c);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.04, 24), M('#3f3d7a')); brim.position.y = -0.1; g.add(brim);
+    for (let i = 0; i < 4; i++) { const st = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 1 })); const a = i * 1.7; st.position.set(Math.cos(a) * 0.2, 0.05 + i * 0.12, Math.sin(a) * 0.2); g.add(st); }
   } else if (kind === 'halo') {
     const h = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 8, 28), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 1.2 }));
     h.rotation.x = Math.PI / 2; h.position.y = 0.2; g.add(h); g.userData.float = h;
@@ -242,6 +252,9 @@ function buildExtra(kind, accent, sc) {
     const fm = M('#3b2a22');
     for (const x of [-0.14, 0.14]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.015, 6, 16), fm); ring.position.set(x, 1.33 * sc[1] + 0.1, 0.4); g.add(ring); }
     const br = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 0.015), fm); br.position.set(0, 1.35 * sc[1] + 0.1, 0.41); g.add(br);
+  } else if (kind === 'flowerpin') {
+    for (let i = 0; i < 5; i++) { const pe = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), M('#ff9fb8')); const a = (i / 5) * TAU; pe.position.set(0.17 + Math.cos(a) * 0.06, 0.98 * sc[1] + Math.sin(a) * 0.06, 0.38 * sc[0]); g.add(pe); }
+    const c = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), M('#ffd55a')); c.position.set(0.17, 0.98 * sc[1], 0.41 * sc[0]); g.add(c);
   } else if (kind === 'backpack') {
     const b = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.24), M(accent)); b.position.set(0, 0.72 * sc[1], -0.42 * sc[0]); g.add(b);
     const f = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.08), M(shade(accent, 0.12))); f.position.set(0, 0.62 * sc[1], -0.57 * sc[0]); g.add(f);
@@ -294,6 +307,15 @@ function buildPet(kind) {
     add(S(0.24), '#5e9c5a', 0, 0.15, 0, 1.2, 0.6, 1.3); add(S(0.1), '#a8d08d', 0, 0.18, 0.3);
     for (const [x, z] of [[-0.18, 0.18], [0.18, 0.18], [-0.18, -0.18], [0.18, -0.18]]) add(S(0.06), '#a8d08d', x, 0.06, z);
     eye(-0.04, 0.22, 0.38); eye(0.04, 0.22, 0.38);
+  } else if (kind === 'owl') {
+    add(S(0.22), '#9a7b5f', 0, 0.26, 0, 1, 1.15, 0.95); add(S(0.15), '#e9dcc6', 0, 0.24, 0.12, 1, 1.1, 0.6);
+    for (const x of [-1, 1]) {
+      add(S(0.075), '#fffaf0', x * 0.085, 0.42, 0.17); add(S(0.04), '#2a211c', x * 0.085, 0.42, 0.23);
+      const ear = add(new THREE.ConeGeometry(0.05, 0.12, 4), '#7a5d44', x * 0.14, 0.58, 0.02); ear.rotation.z = -x * 0.3;
+      const w = add(S(0.1), '#7a5d44', x * 0.2, 0.26, -0.02, 0.5, 1.2, 0.9); w.rotation.z = x * 0.2;
+    }
+    add(new THREE.ConeGeometry(0.035, 0.08, 4), '#f2a541', 0, 0.36, 0.22).rotation.x = Math.PI / 2;
+    for (const x of [-0.06, 0.06]) add(S(0.035), '#f2a541', x, 0.04, 0.06);
   } else if (kind === 'dragon') {
     add(S(0.22), '#8fcf9a', 0, 0.25, 0, 1, 1, 1.2); add(S(0.17), '#8fcf9a', 0, 0.5, 0.18);
     for (const x of [-1, 1]) { const w = add(new THREE.ConeGeometry(0.16, 0.3, 3), '#c3b1e1', x * 0.22, 0.42, -0.05); w.rotation.z = -x * 1.1; }
@@ -396,6 +418,25 @@ function buildLandmark(id, th) {
 }
 const LANDMARK_SPOTS = { bench: [3.6, -5.6, 0.5], lanterns: [-1.2, -7.2, 0.15], pond: [-5.6, -2.8, 0], cabin: [6.6, 2.2, -1.1], windmill: [-6.6, 3.6, 0.6], bigtree: [0.2, 7.0, 0] };
 
+function beamTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  const v = g.createLinearGradient(0, 256, 0, 0); v.addColorStop(0, 'rgba(255,255,255,1)'); v.addColorStop(0.35, 'rgba(255,255,255,.45)'); v.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = v; g.fillRect(0, 0, 64, 256);
+  // soften the sides so the beam reads as light, not a pillar
+  g.globalCompositeOperation = 'multiply';
+  const h = g.createLinearGradient(0, 0, 64, 0); h.addColorStop(0, '#000'); h.addColorStop(0.5, '#fff'); h.addColorStop(1, '#000');
+  for (let i = 0; i < 4; i++) { g.fillStyle = h; g.fillRect(i * 16, 0, 16, 256); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
 // ---------------------------------------------------------------- world
 export class World {
   constructor(canvas, overlay, { onGroundTap, onAvatarTap } = {}) {
@@ -415,7 +456,7 @@ export class World {
     this.controls.minDistance = 7; this.controls.maxDistance = 34;
     this.controls.maxPolarAngle = 1.32; this.controls.minPolarAngle = 0.35;
     this.controls.enablePan = false;
-    this.controls.target.set(0, 0.8, 0);
+    this.controls.target.set(0, 1.2, 0);
     this.controls.autoRotate = true; this.controls.autoRotateSpeed = 0.25;
     this.clock = new THREE.Clock();
     this.avatars = new Map(); this.plants = new Map(); this.landmarks = new Map();
@@ -463,6 +504,7 @@ export class World {
     this.themeName = name;
     const th = (this.th = THEME_INFO[name] || THEME_INFO.meadow);
     this.themeGroup.clear();
+    this.setBloomPalette(THEME_INFO[name] ? name : 'meadow');
     // sky dome with a soft three-stop gradient
     const skyGeo = new THREE.SphereGeometry(180, 32, 16);
     const skyMat = new THREE.ShaderMaterial({
@@ -547,24 +589,122 @@ export class World {
   }
 
   buildBloom() {
-    // The bud in the middle opens as the current focus round goes on.
+    // The heart of every world: a big flower that opens as the round goes on,
+    // glows brighter near the end, and bursts into full bloom when it's done.
     const g = new THREE.Group();
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 1, 8), M('#5f9a45')); stem.position.y = 0.5; g.add(stem);
-    const head = new THREE.Group(); head.position.y = 1.05; g.add(head);
-    this.petals = [];
-    for (let i = 0; i < 8; i++) {
-      const pivot = new THREE.Group(); pivot.rotation.y = (i / 8) * TAU; head.add(pivot);
-      const pm = new THREE.MeshStandardMaterial({ color: '#ffd1dc', emissive: '#ff9fb8', emissiveIntensity: 0.25, roughness: 0.6, side: THREE.DoubleSide });
-      const pe = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), pm); pe.scale.set(0.6, 1.4, 0.25); pe.position.y = 0.25;
-      const hinge = new THREE.Group(); hinge.add(pe); hinge.position.z = 0.05; pivot.add(hinge);
-      this.petals.push({ hinge, mat: pm });
+    // a mossy stone bed with a ring of lights that fills like a progress ring
+    const bed = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.5, 0.14, 48), M('#7fae5f')); bed.position.y = 0.07; bed.receiveShadow = true; g.add(bed);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.11, 10, 56), M('#d9cbb8')); rim.rotation.x = Math.PI / 2; rim.position.y = 0.14; rim.castShadow = true; g.add(rim);
+    this.bedMat = bed.material;
+    this.ringDots = [];
+    const dotGeo = new THREE.SphereGeometry(0.045, 8, 6);
+    for (let i = 0; i < 40; i++) {
+      const a = -Math.PI / 2 - (i / 40) * TAU;
+      const m = new THREE.MeshBasicMaterial({ color: '#fff4c2', transparent: true, opacity: 0.18 });
+      const d = new THREE.Mesh(dotGeo, m); d.position.set(Math.cos(a) * 1.46, 0.28, Math.sin(a) * 1.46); g.add(d); this.ringDots.push(d);
     }
-    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 0.6 }));
-    this.core.position.y = 0.1; head.add(this.core);
-    this.bloomLight = new THREE.PointLight('#ffc46b', 0, 6, 2); this.bloomLight.position.y = 1.4; g.add(this.bloomLight);
-    for (let i = 0; i < 2; i++) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), M('#6aa84f')); l.scale.set(1.5, 0.25, 0.7); l.position.set(i ? 0.22 : -0.22, 0.35, 0); l.rotation.z = i ? -0.4 : 0.4; g.add(l); }
-    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    // everything above the bed lives in one group, so the flower can be big
+    const FS = 1.65; this.headY = 2.05 * FS;
+    const flower = new THREE.Group(); flower.scale.setScalar(FS); g.add(flower);
+    g.add = (...o) => flower.add(...o); // the parts below go into the flower
+    // stem and leaves
+    const stemMat = M('#5a9442');
+    const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.1, 0), new THREE.Vector3(0.12, 0.8, 0.05), new THREE.Vector3(-0.06, 1.5, -0.02), new THREE.Vector3(0, 2.05, 0)]);
+    const stem = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.075, 8), stemMat); stem.castShadow = true; g.add(stem);
+    for (const [y, side, sz] of [[0.55, 1, 1.1], [0.95, -1, 1], [1.35, 1, 0.8]]) {
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), M('#6fae4f')); l.scale.set(1.6 * sz, 0.18, 0.62 * sz);
+      l.position.set(side * 0.38 * sz, y, 0); l.rotation.z = side * 0.45; l.rotation.y = side * 0.3; l.castShadow = true; g.add(l);
+    }
+    // the flower head: sepals, two rings of petals, a glowing heart
+    const head = new THREE.Group(); head.position.y = 2.05; g.add(head); this.bloomHead = head;
+    this.petals = [];
+    const ring = (n, len, wide, base, tilt0, layer) => {
+      for (let i = 0; i < n; i++) {
+        const pivot = new THREE.Group(); pivot.rotation.y = (i / n) * TAU + layer * 0.3; head.add(pivot);
+        const pm = new THREE.MeshStandardMaterial({ color: '#ffd1dc', emissive: '#ff9fb8', emissiveIntensity: 0.2, roughness: 0.55, side: THREE.DoubleSide });
+        const pe = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), pm); pe.scale.set(wide, len, 0.2); pe.position.y = 0.3 * len;
+        const hinge = new THREE.Group(); hinge.add(pe); hinge.position.set(0, base, 0.06); pivot.add(hinge);
+        pe.castShadow = true;
+        this.petals.push({ hinge, mat: pm, layer, tilt0 });
+      }
+    };
+    for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.4, 4), M('#4f8a3a')); const a = (i / 5) * TAU; s.position.set(Math.cos(a) * 0.16, -0.12, Math.sin(a) * 0.16); s.rotation.set(Math.sin(a) * 2.1, 0, -Math.cos(a) * 2.1); head.add(s); }
+    ring(10, 1.75, 0.95, -0.02, 0.12, 0);
+    ring(7, 1.25, 0.8, 0.02, 0.05, 1);
+    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 0.6 }));
+    this.core.position.y = 0.12; this.core.scale.y = 0.8; head.add(this.core);
+    for (let i = 0; i < 9; i++) { const st = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), new THREE.MeshStandardMaterial({ color: '#fff3b0', emissive: '#ffd34d', emissiveIntensity: 0.8 })); const a = i * 2.4, r = 0.06 + (i % 3) * 0.04; st.position.set(Math.cos(a) * r, 0.26 + (i % 2) * 0.04, Math.sin(a) * r); head.add(st); }
+    // soft glow behind the flower, and a beam for the big moment
+    const glowTex = glowTexture();
+    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffd9a0', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.halo.scale.setScalar(3); this.halo.position.y = 2.15; g.add(this.halo);
+    const beamMat = new THREE.MeshBasicMaterial({ map: beamTexture(), color: '#fff0c8', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.55, 14, 32, 1, true), beamMat); this.beam.position.y = 2.05 + 7; this.beam.visible = false; g.add(this.beam);
+    this.bloomLight = new THREE.PointLight('#ffc46b', 0, 12, 1.6); this.bloomLight.position.y = 2.4; g.add(this.bloomLight);
+    // a pool of loose petals: drifting during focus, and a storm at full bloom
+    const petalGeo = new THREE.SphereGeometry(0.09, 7, 5); petalGeo.scale(1, 0.25, 1.7);
+    this.petalPool = new THREE.InstancedMesh(petalGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ff9fb8', emissiveIntensity: 0.25, roughness: 0.6, side: THREE.DoubleSide }), 220);
+    this.petalPool.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.petalPool.frustumCulled = false;
+    this.petalState = Array.from({ length: 220 }, () => ({ on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), life: 0, max: 1, s: 1 }));
+    const hide = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < 220; i++) { this.petalPool.setMatrixAt(i, hide); this.petalPool.setColorAt(i, new THREE.Color('#ffd1dc')); }
+    this.scene.add(this.petalPool);
+    this.pulse = 0; this.flash = 0; this.beamT = 0; this.fovKick = 0; this.spinBoost = 0;
+    delete g.add;
+    this.setBloomPalette('meadow');
     return g;
+  }
+
+  setBloomPalette(theme) {
+    const P = {
+      meadow: { outer: '#ffc4d4', inner: '#ff8fae', glow: '#ff9fb8', core: '#ffe27a', petals: ['#ffc4d4', '#ffd9e3', '#ff9fb8', '#fff0f4'] },
+      frost: { outer: '#dfeaff', inner: '#b9c8ff', glow: '#a9c4ff', core: '#fff6c9', petals: ['#e6efff', '#ffffff', '#c7d6ff', '#e9ddff'] },
+      dunes: { outer: '#ffcf8a', inner: '#ff9e6b', glow: '#ffb35c', core: '#fff0a8', petals: ['#ffd59a', '#ffbf80', '#ff9e6b', '#fff0c8'] },
+      tide: { outer: '#ffc3b4', inner: '#ff8f86', glow: '#ff9f8f', core: '#fff1a8', petals: ['#ffc3b4', '#bff0ea', '#ffd9cf', '#ffffff'] },
+    }[theme] || null;
+    if (!P || !this.petals) return;
+    this.palette = P;
+    for (const p of this.petals) { p.mat.color.set(p.layer ? P.inner : P.outer); p.mat.emissive.set(P.glow); }
+    this.halo.material.color.set(P.glow); this.bloomLight.color.set(P.glow);
+    this.core.material.color.set(P.core);
+  }
+
+  spawnPetal(pos, vel, life, color) {
+    const i = this.petalState.findIndex(x => !x.on); if (i < 0) return;
+    const st = this.petalState[i];
+    st.on = true; st.p.copy(pos); st.v.copy(vel); st.life = 0; st.max = life; st.s = rand(0.7, 1.3);
+    st.r.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); st.w.set(rand(-4, 4), rand(-4, 4), rand(-4, 4));
+    const P = this.palette?.petals || ['#ffd1dc'];
+    this.petalPool.setColorAt(i, new THREE.Color(color || P[i % P.length]));
+    this.petalPool.instanceColor.needsUpdate = true;
+  }
+
+  // a little heartbeat at 25, 50 and 75 percent
+  bloomPulse(strength = 1) {
+    this.pulse = 1 * strength; this.flash = Math.max(this.flash, 0.5 * strength);
+    this.ringWave(0, 0, 1.6, 1.2, '#fff4c2', 3);
+    for (let i = 0; i < 18 * strength; i++) { const a = rand(0, TAU); this.spawnPetal(new THREE.Vector3(0, this.headY, 0), new THREE.Vector3(Math.cos(a) * rand(1, 2.2), rand(1.5, 3), Math.sin(a) * rand(1, 2.2)), rand(2.5, 4)); }
+  }
+
+  // the round is done: the whole island blooms
+  fullBloom() {
+    // look at the flower for the big moment, then go back to following you
+    this.bloomCamT = 4.5;
+    this.flash = 1.6; this.pulse = 1.6; this.beamT = 0.001; this.fovKick = 1; this.spinBoost = 1;
+    this.ringWave(0, 0, 1.6, 1.8, '#fff6dc', 6);
+    setTimeout(() => this.ringWave(0, 0, 1.6, 2.4, this.palette?.glow || '#ffb3c7', 5), 280);
+    for (let i = 0; i < 170; i++) {
+      const a = rand(0, TAU), up = rand(3.5, 8.5), out = rand(2, 7);
+      this.spawnPetal(new THREE.Vector3(rand(-0.3, 0.3), this.headY + 0.2, rand(-0.3, 0.3)), new THREE.Vector3(Math.cos(a) * out, up, Math.sin(a) * out), rand(5, 8));
+    }
+    // every plant does a happy little stretch
+    for (const p of this.plants.values()) p.userData.pop = rand(0, 0.4);
+  }
+
+  ringWave(x, z, r0, max, color, grow = 5) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(r0, r0 + 0.05, 96), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.2, z); this.scene.add(m);
+    this.fx.push({ ring: m, life: 0, max, grow });
   }
 
   setGarden(garden, force = false) {
@@ -643,7 +783,7 @@ export class World {
       const wasFocus = this.phase === 'focus';
       this.phase = phase;
       for (const a of this.avatars.values()) { a.task = null; a.manual = false; }
-      if (wasFocus) this.burst(new THREE.Vector3(0, 1.2, 0), '🌸', 10);
+      if (wasFocus && phase === 'break') this.fullBloom();
     }
     this.progress = progress;
   }
@@ -768,7 +908,8 @@ export class World {
     for (const p of this.plants.values()) {
       const u = p.userData;
       u.shown = lerp(u.shown, u.g, Math.min(1, dt * 1.5));
-      const s = 0.35 + u.shown * 0.95;
+      let s = 0.35 + u.shown * 0.95;
+      if (u.pop != null) { u.pop += dt; const k = u.pop - 0.4; if (k > 0) s *= 1 + Math.sin(Math.min(k, 0.6) / 0.6 * Math.PI) * 0.22; if (u.pop > 1.1) u.pop = null; }
       p.scale.setScalar(s);
       p.rotation.z = Math.sin(t * 1.3 + u.sway) * 0.04;
     }
@@ -776,13 +917,59 @@ export class World {
       if (l.userData.grow < 1) { l.userData.grow = Math.min(1, l.userData.grow + dt * 0.8); const k = l.userData.grow; l.scale.setScalar(k < 1 ? 1 - Math.pow(1 - k, 3) * Math.cos(k * 8) * 0.2 : 1); }
       if (l.userData.spin) l.userData.spin.rotation.z += dt * 0.8;
     }
-    // the bloom opens with focus progress
-    const open = this.phase === 'focus' ? this.progress : this.phase === 'break' ? 1 : 0.05;
-    this.bloomOpen = lerp(this.bloomOpen ?? 0, open, Math.min(1, dt * 2));
-    this.petals?.forEach(({ hinge, mat }, i) => { hinge.rotation.x = lerp(0.15, 1.25, this.bloomOpen) + Math.sin(t * 2 + i) * 0.03; mat.emissiveIntensity = 0.15 + this.bloomOpen * 0.6; });
-    this.bloom.scale.setScalar(0.9 + this.bloomOpen * 0.5);
-    this.bloom.rotation.y = t * 0.15;
-    this.bloomLight.intensity = this.phase === 'focus' ? 1 + this.bloomOpen * 4 + Math.sin(t * 3) * 0.3 : 0.6;
+    // the bloom opens with focus progress, and bursts at the end
+    const open = this.phase === 'focus' ? this.progress : this.phase === 'break' ? 1 : 0.04;
+    this.bloomOpen = lerp(this.bloomOpen ?? 0, open, Math.min(1, dt * 1.6));
+    const o = this.bloomOpen, focusing = this.phase === 'focus';
+    const late = focusing ? Math.max(0, (this.progress - 0.75) / 0.25) : 0; // the last stretch glows and trembles
+    this.pulse = Math.max(0, this.pulse - dt * 1.4);
+    this.flash = Math.max(0, this.flash - dt * 1.1);
+    this.spinBoost = Math.max(0, this.spinBoost - dt * 0.35);
+    const kick = Math.sin(this.pulse * Math.PI) * 0.18 * Math.min(1, this.pulse);
+    this.petals?.forEach(({ hinge, mat, layer, tilt0 }, i) => {
+      const openA = layer ? lerp(tilt0, 0.95, o) : lerp(tilt0, 1.38, o);
+      hinge.rotation.x = openA + Math.sin(t * 2 + i) * (0.025 + late * 0.04) + kick * 0.6;
+      mat.emissiveIntensity = 0.12 + o * 0.45 + late * 0.35 + this.flash * 0.6;
+    });
+    const sc = 0.82 + o * 0.38 + kick + late * Math.sin(t * 6) * 0.015;
+    this.bloomHead.scale.setScalar(sc);
+    this.bloomHead.rotation.y += dt * (0.12 + this.spinBoost * 2.2);
+    this.core.material.emissiveIntensity = 0.5 + o * 0.8 + late * 0.8 + this.flash;
+    this.halo.material.opacity = Math.min(0.95, (focusing ? 0.12 + o * 0.35 + late * 0.35 : this.phase === 'break' ? 0.22 : 0.05) + this.flash * 0.5 + Math.sin(t * 2.2) * 0.03 * o);
+    this.halo.scale.setScalar(2.2 + o * 2.4 + late * 1.2 + this.flash * 4);
+    this.bloomLight.intensity = (focusing ? 0.8 + o * 5 + late * 5 + Math.sin(t * 3) * 0.4 : this.phase === 'break' ? 2 : 0.4) + this.flash * 30;
+    const lit = focusing ? Math.round(this.progress * this.ringDots.length) : this.phase === 'break' ? this.ringDots.length : 0;
+    this.ringDots.forEach((d, i) => { const on = i < lit; d.material.opacity = on ? 0.95 : 0.16; d.scale.setScalar(on ? 1.25 + (i === lit - 1 ? Math.sin(t * 6) * 0.35 : 0) : 1); });
+    // the light beam at full bloom
+    if (this.beamT > 0) {
+      this.beamT += dt; const k = this.beamT;
+      this.beam.visible = true;
+      this.beam.material.opacity = Math.max(0, k < 0.25 ? k * 2.4 : 0.6 - (k - 0.25) * 0.24);
+      this.beam.scale.set(1 + k * 0.4, 1, 1 + k * 0.4);
+      if (k > 2.8) { this.beamT = 0; this.beam.visible = false; }
+    }
+    // a gentle zoom on the big moment
+    if (this.fovKick > 0) { this.fovKick = Math.max(0, this.fovKick - dt * 0.7); const base = this.canvas.parentElement.clientWidth < 600 ? 52 : 42; this.camera.fov = base - Math.sin(this.fovKick * Math.PI) * 5; this.camera.updateProjectionMatrix(); }
+    // petals drift up while you focus, more as the round nears its end
+    if (focusing && Math.random() < dt * (0.4 + o * 2.5 + late * 6)) { const a = rand(0, TAU); this.spawnPetal(new THREE.Vector3(Math.cos(a) * 0.6, this.headY + 0.2, Math.sin(a) * 0.6), new THREE.Vector3(Math.cos(a) * rand(0.2, 0.6), rand(0.5, 1.1), Math.sin(a) * rand(0.2, 0.6)), rand(3, 5)); }
+    if (this.petalPool) {
+      const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), hide = new THREE.Matrix4().makeScale(0, 0, 0);
+      let dirty = false;
+      this.petalState.forEach((st, i) => {
+        if (!st.on) return;
+        dirty = true; st.life += dt;
+        st.v.y -= dt * 2.2; st.v.multiplyScalar(1 - dt * 1.1);
+        st.v.x += Math.sin(t * 1.7 + i) * dt * 0.8; st.v.z += Math.cos(t * 1.3 + i) * dt * 0.8; // flutter
+        st.p.addScaledVector(st.v, dt);
+        if (st.p.y < 0.05) { st.p.y = 0.05; st.v.set(0, 0, 0); st.w.multiplyScalar(0.9); }
+        st.r.x += st.w.x * dt; st.r.y += st.w.y * dt; st.r.z += st.w.z * dt;
+        const fade = st.life > st.max - 1 ? Math.max(0, st.max - st.life) : 1;
+        q.setFromEuler(st.r); sv.setScalar(st.s * fade);
+        this.petalPool.setMatrixAt(i, mtx.compose(st.p, q, sv));
+        if (st.life >= st.max) { st.on = false; this.petalPool.setMatrixAt(i, hide); }
+      });
+      if (dirty) this.petalPool.instanceMatrix.needsUpdate = true;
+    }
     // particles
     if (this.particleSys) {
       const pa = this.particleSys.geometry.attributes.position, k = this.particleSys.userData.kind;
@@ -799,10 +986,13 @@ export class World {
     if (this.sea) this.sea.rotation.z = Math.sin(t * 0.1) * 0.02, (this.sea.position.y = -0.7 + Math.sin(t * 0.8) * 0.06);
     if (this.aurora) this.aurora.material.uniforms.t.value = t;
     // camera follow
-    if (this.followId && this.avatars.has(this.followId)) {
+    if (this.bloomCamT > 0) {
+      this.bloomCamT -= dt;
+      this.controls.target.lerp(new THREE.Vector3(0, 2.6, 0), Math.min(1, dt * 2.5));
+    } else if (this.followId && this.avatars.has(this.followId)) {
       const a = this.avatars.get(this.followId).group.position;
-      this.controls.target.lerp(new THREE.Vector3(a.x, 0.8, a.z), Math.min(1, dt * 3));
-    } else this.controls.target.lerp(new THREE.Vector3(0, 0.8, 0), Math.min(1, dt * 1.2));
+      this.controls.target.lerp(new THREE.Vector3(a.x * 0.7, 1.3, a.z * 0.7), Math.min(1, dt * 3));
+    } else this.controls.target.lerp(new THREE.Vector3(0, 1.2, 0), Math.min(1, dt * 1.2));
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
     this.updateOverlay(dt);
@@ -835,7 +1025,7 @@ export class World {
         f.vy -= dt * 6; f.mesh.position.y += f.vy * dt;
         if (done) { this.scene.remove(f.mesh); }
       } else if (f.ring) {
-        f.ring.scale.setScalar(1 + f.life * 5); f.ring.material.opacity = 0.8 * (1 - f.life / f.max);
+        f.ring.scale.setScalar(1 + f.life * (f.grow || 5)); f.ring.material.opacity = 0.85 * (1 - f.life / f.max) ** 1.5;
         if (done) { this.scene.remove(f.ring); f.ring.geometry.dispose(); f.ring.material.dispose(); }
       }
       return !done;

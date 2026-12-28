@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound } from './public/js/room.js';
-import { levelFromXp } from './public/js/progression.js';
+import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT } from './public/js/progression.js';
+import { moderate } from './public/js/moderation.js';
 import { openStore } from './store.js';
 import webpush from 'web-push';
 
@@ -105,7 +106,10 @@ app.post('/api/auth/google', wrap(async (req, res) => {
 app.post('/api/auth/guest', wrap(async (req, res) => {
   const prev = verify(req.body?.token);
   const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
-  const u = await userRecord(id, { name: String(req.body?.name || 'Friend').slice(0, 24) });
+  const nm = moderate(String(req.body?.name || 'Friend').slice(0, 24), { where: 'name' });
+  if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
+  const u = await userRecord(id, { name: nm.text });
+  if (prev && u.name !== nm.text) u.name = nm.text;
   store.putUser(u);
   res.json({ token: prev ? req.body.token : sign({ id, kind: 'guest', iat: Date.now() }), user: publicUser(u) });
 }));
@@ -128,12 +132,12 @@ app.get('/api/worlds', wrap(async (req, res) => {
   const add = (d, live) => {
     if (!d || seen.has(d.id)) return; seen.add(d.id);
     const members = live ? [...live.members.values()].filter(m => m.online) : [];
-    out.push({ id: d.id, name: d.name, theme: d.theme, official: !!d.official, blurb: d.official?.blurb || '', online: members.length, focusing: members.filter(m => m.status === 'focusing').length, totalMin: d.garden?.totalMin || 0 });
+    out.push({ id: d.id, name: d.name, theme: d.theme, official: !!d.official, blurb: d.official?.blurb || '', by: d.official ? '' : (live?.members.get(d.hostId)?.name || ''), online: members.length, focusing: members.filter(m => m.status === 'focusing').length, totalMin: d.garden?.totalMin || 0 });
   };
   for (const o of OFFICIAL) { const r = rooms.get(o.id); add(r?.save(), r); }
   for (const r of rooms.values()) if (r.isPublic) add(r.save(), r);
   for (const d of await store.listRooms()) if (d.isPublic) add(d, rooms.get(d.id));
-  res.json({ worlds: out.slice(0, 30) });
+  res.json({ worlds: out.slice(0, 30), publicLevel: PUBLIC_WORLD_LEVEL, publicLimit: PUBLIC_WORLD_LIMIT });
 }));
 
 app.get('/api/push/key', (req, res) => res.json({ key: vapid.publicKey }));
@@ -151,7 +155,11 @@ app.post('/api/push/unsubscribe', wrap(async (req, res) => {
 
 app.get('/healthz', (req, res) => res.send('ok'));
 app.get(/^\/r\/([A-Za-z0-9]{4,12})$/, (req, res) => res.redirect(302, '/?room=' + req.params[0].toLowerCase()));
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); } }));
+// The page names its files with this version, so a new deploy never mixes with an old cached style.
+const VERSION = (process.env.RENDER_GIT_COMMIT || String(Date.now())).slice(0, 10);
+const indexHtml = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__V__', VERSION);
+app.get(['/', '/index.html'], (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); });
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); else if (/\.woff2$/.test(p)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 
 // ---------------------------------------------------------------- rooms
 const server = createServer(app);
@@ -190,6 +198,19 @@ async function getRoom(id, create = null) {
   if (!saved) store.putRoom(room.save());
   rooms.set(id, room);
   return room;
+}
+
+// How many worlds someone already lists for everyone (we keep it small).
+async function publicCount(uid, except) {
+  const ids = new Set();
+  for (const r of rooms.values()) if (r.isPublic && r.hostId === uid && r.id !== except) ids.add(r.id);
+  for (const d of await store.listRooms()) if (d.isPublic && d.hostId === uid && d.id !== except && !(rooms.get(d.id) && !rooms.get(d.id).isPublic)) ids.add(d.id);
+  return ids.size;
+}
+async function canListPublic(user, except) {
+  if (level(user) < PUBLIC_WORLD_LEVEL) return `Listing a world for everyone opens at level ${PUBLIC_WORLD_LEVEL}. Invite links still work for friends.`;
+  if (await publicCount(user.id, except) >= PUBLIC_WORLD_LIMIT) return `You can list up to ${PUBLIC_WORLD_LIMIT} worlds for everyone. Make one private first.`;
+  return '';
 }
 
 const localTime = offsetMin => new Date(Date.now() - (offsetMin || 0) * 60000);
@@ -258,8 +279,11 @@ io.on('connection', async socket => {
 
   on('create', async (opts = {}, ack) => {
     if (limited() || typeof ack !== 'function') return;
+    const wn = moderate(String(opts.name || `${user.name}'s garden`).slice(0, 40), { where: 'world' });
+    if (!wn.ok) return ack({ error: wn.reason || 'Please pick another name.' });
+    if (opts.isPublic) { const why = await canListPublic(user); if (why) return ack({ error: why }); }
     const id = await newRoomId();
-    await getRoom(id, { name: String(opts.name || `${user.name}'s garden`).slice(0, 40), theme: THEMES.includes(opts.theme) ? opts.theme : 'meadow', hostId: user.id, isPublic: !!opts.isPublic, settings: opts.quick ? { focusMin: 1, shortMin: 1 } : null });
+    await getRoom(id, { name: wn.text, theme: THEMES.includes(opts.theme) ? opts.theme : 'meadow', hostId: user.id, isPublic: !!opts.isPublic, settings: opts.quick ? { focusMin: 1, shortMin: 1 } : null });
     ack({ id });
   });
 
@@ -270,7 +294,7 @@ io.on('connection', async socket => {
     if (room && room !== r) { socket.leave(room.id); room.drop(user.id); }
     room = r;
     socket.join(r.id);
-    if (opts.name) user.name = String(opts.name).slice(0, 24);
+    if (opts.name) { const nm = moderate(String(opts.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
     const lv = level(user);
     if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges);
     user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-8);
@@ -284,10 +308,18 @@ io.on('connection', async socket => {
     ack({ state: r.snapshot(), stats: user.stats, me: user.id });
   });
 
-  on('act', msg => {
+  on('act', async msg => {
     if (!room || !msg || typeof msg !== 'object') return;
     if (msg.type !== 'move' && limited()) return;
-    if (msg.type === 'avatar') { user.avatar = cleanAvatar(msg.avatar, level(user), user.stats.badges); if (msg.name) user.name = String(msg.name).slice(0, 24); store.putUser(user); }
+    if (msg.type === 'public' && msg.value && room.hostId === user.id) {
+      const why = await canListPublic(user, room.id);
+      if (why) return socket.emit('fx', { kind: 'denied', to: user.id, text: why, at: Date.now() });
+    }
+    if (msg.type === 'avatar') {
+      user.avatar = cleanAvatar(msg.avatar, level(user), user.stats.badges);
+      if (msg.name) { const nm = moderate(String(msg.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
+      store.putUser(user);
+    }
     room.act(user.id, msg);
   });
 

@@ -128,7 +128,7 @@ class LiveConnection extends Emitter {
 
   async create(opts) {
     const s = await this.ensureSocket();
-    return new Promise((ok, fail) => s.timeout(8000).emit('create', opts, (err, r) => (err ? fail(new Error('No answer from the server.')) : ok(r.id))));
+    return new Promise((ok, fail) => s.timeout(8000).emit('create', opts, (err, r) => (err ? fail(new Error('No answer from the server.')) : r?.error ? fail(new Error(r.error)) : ok(r.id))));
   }
 
   async join(roomId, profile) {

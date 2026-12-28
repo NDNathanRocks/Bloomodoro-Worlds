@@ -2,7 +2,7 @@ import { World, THEME_INFO, AvatarPreview } from './world.js';
 import { createConnection, store } from './net.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen } from './audio.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
-import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor } from './progression.js';
+import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT } from './progression.js';
 
 const APP = 'Bloomodoro Worlds';
 const $ = id => document.getElementById(id);
@@ -74,9 +74,21 @@ async function boot() {
 
 // Stand-in for the 3D world when WebGL isn't available.
 class FlatWorld {
-  constructor() { this.controls = { autoRotate: false }; this.quietNext = false; }
+  // a simple drawn flower stands in for the 3D world
+  constructor() {
+    this.controls = { autoRotate: false }; this.quietNext = false; this.phase = 'idle';
+    this.el = document.createElement('div'); this.el.id = 'flatBloom';
+    this.el.innerHTML = `<div class="fbGlow"></div><div class="fbHead">${Array.from({ length: 10 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}${Array.from({ length: 7 }, (_, i) => `<i class="in" style="--i:${i}"></i>`).join('')}<b></b></div><div class="fbStem"></div>`;
+    $('stage').appendChild(this.el);
+  }
   setTheme(t) { document.body.dataset.world = t; }
-  setGarden() {} setMembers() {} moveMember() {} setPhase() {} emote() {} say() {} float() {} burst() {} burstAt() {}
+  setPhase(phase, progress) {
+    if (phase !== this.phase) { if (this.phase === 'focus' && phase === 'break') this.fullBloom(); this.phase = phase; }
+    this.el.style.setProperty('--open', phase === 'focus' ? progress : phase === 'break' ? 1 : 0.05);
+  }
+  bloomPulse() { this.el.classList.remove('pulse'); void this.el.offsetWidth; this.el.classList.add('pulse'); }
+  fullBloom() { this.el.classList.remove('burst'); void this.el.offsetWidth; this.el.classList.add('burst'); }
+  setGarden() {} setMembers() {} moveMember() {} emote() {} say() {} float() {} burst() {} burstAt() {}
   walkMe() {} focusOn() {} setShift() {} nearby() { return null; }
 }
 
@@ -159,7 +171,7 @@ function showLobby(invited) {
   $('signin').hidden = true; $('lobby').hidden = false;
   const lv = myLevel();
   $('helloLine').innerHTML = `${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
-  $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}</span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>`;
+  $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}<em>${lv.into} / ${lv.need} XP</em></span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>`;
   $('signOut').onclick = () => { conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); };
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
@@ -182,6 +194,9 @@ function showLobby(invited) {
     sound.start();
     enterRoom(m[1].toLowerCase());
   };
+  const canList = lv.level >= PUBLIC_WORLD_LEVEL;
+  $('makePublic').disabled = !canList; $('makePublic').checked = false;
+  $('publicLabel').textContent = canList ? `List it in community worlds so anyone can join (up to ${PUBLIC_WORLD_LIMIT})` : `Listing worlds for everyone opens at level ${PUBLIC_WORLD_LEVEL}`;
   renderTutorialBox();
   loadFriends();
   loadWorlds();
@@ -189,6 +204,7 @@ function showLobby(invited) {
   const names = conn.user.roomNames || {};
   $('recent').innerHTML = rec.length ? '<p class="fine" style="width:100%">Jump back in</p>' + rec.map(r => `<button class="btn small" data-r="${esc(r)}">${esc(names[r] || r)}</button>`).join('') : '';
   $('recent').querySelectorAll('[data-r]').forEach(b => b.onclick = () => enterRoom(b.dataset.r));
+  checkUnseen();
 }
 
 // ------------------------------------------------------------------ room
@@ -240,6 +256,7 @@ function applyState(s) {
   $('boardBtn').hidden = !(s.official || s.isPublic);
   if (!$('boardPanel').hidden) renderBoard();
   if (s.phase !== lastPhase) {
+    if (lastPhase === 'focus' && s.phase === 'break') lastRoundDoneAt = Date.now();
     roundMarks = new Set(); lastXpShown = -1;
     if (s.phase === 'focus') coachEvent('start');
     if (s.phase === 'idle') lock.stop();
@@ -331,7 +348,7 @@ function gamify(ph, paused, left, len, progress) {
   for (const [mark, text, emoji] of [[0.25, 'A quarter of the way', '🌱'], [0.5, 'Halfway there', '🌷'], [0.75, 'Almost there', '✨']]) {
     if (progress >= mark && !roundMarks.has(mark)) {
       roundMarks.add(mark);
-      if (progress - mark < 0.05) { milestone(`${emoji} ${text}`); sound.chime(0.05, true); world.burstAt(0, 1.2, 0, emoji, 5); }
+      if (progress - mark < 0.05) { milestone(`${emoji} ${text}`); sound.chime(0.05, true); world.bloomPulse(mark === 0.75 ? 1.4 : 1); }
     }
   }
 }
@@ -349,12 +366,15 @@ function roundSummary(fx) {
   const together = (state?.members.filter(m => m.online).length || 1) > 1;
   const xp = xpFor(mins, together ? 2 : 1);
   const el = $('roundDone');
-  el.innerHTML = `<div class="rdCard"><div class="rdBloom">🌸</div><h2>Round complete</h2><div class="rdXp">+<span id="rdNum">0</span> XP</div><p>A new sprout is in your garden${together ? ', and you got the together bonus' : ''}.</p></div>`;
-  el.hidden = false; el.classList.remove('out');
-  confetti(90);
-  let n = 0; const step = Math.max(1, Math.round(xp / 30));
-  const iv = setInterval(() => { n = Math.min(xp, n + step); $('rdNum').textContent = n; if (n >= xp) clearInterval(iv); }, 35);
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 3800);
+  // let the flower burst open first, then show what you earned
+  setTimeout(() => {
+    el.innerHTML = `<div class="rdCard"><div class="rdMark"><span></span></div><p class="rdKicker">Full bloom</p><h2>Round complete</h2><div class="rdXp">+<span id="rdNum">0</span> XP</div><p>A new sprout joined your garden${together ? ', with the together bonus' : ''}.</p></div>`;
+    el.hidden = false; el.classList.remove('out');
+    confetti(70);
+    let n = 0; const step = Math.max(1, Math.round(xp / 30));
+    const iv = setInterval(() => { n = Math.min(xp, n + step); const x = $('rdNum'); if (x) x.textContent = n; if (n >= xp) clearInterval(iv); }, 35);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 3600);
+  }, 1500);
 }
 function updateLock(ph, paused, left, len) {
   if (ph === 'idle' || !lock.on) return;
@@ -374,7 +394,7 @@ function confetti(n = 120) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = $('confetti'), g = c.getContext('2d');
   c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio; g.scale(devicePixelRatio, devicePixelRatio);
-  const colors = ['#f89b70', '#ffd55a', '#8fcf6a', '#ffb3c7', '#9fd3c7', '#c3b1e1'];
+  const colors = ['#e8826b', '#f2c46d', '#9cc49a', '#f4b6c2', '#a9cfd6', '#c9b8e0', '#fbe1e6'];
   const parts = Array.from({ length: n }, () => ({ x: innerWidth / 2 + (Math.random() - 0.5) * 120, y: innerHeight * 0.45, vx: (Math.random() - 0.5) * 9, vy: -Math.random() * 11 - 4, r: Math.random() * 6 + 4, a: Math.random() * 6, va: (Math.random() - 0.5) * 0.3, c: colors[Math.floor(Math.random() * colors.length)], round: Math.random() < 0.4 }));
   let t = 0;
   const tick = () => {
@@ -403,13 +423,20 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ------------------------------------------------------------------ fx
+// small lists kept on this device
+const jget = k => { try { const v = JSON.parse(store.get(k) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const jset = (k, v) => store.set(k, JSON.stringify(v));
+// People you've muted stay muted for you on this device.
+const muted = new Set(jget('fg.muted'));
+const isMuted = id => muted.has(id);
+function setMuted(id, on) { on ? muted.add(id) : muted.delete(id); jset('fg.muted', [...muted]); }
 function nameOf(id) { return state?.members.find(m => m.id === id)?.name || 'Someone'; }
 
 function handleFx(fx) {
   switch (fx.kind) {
     case 'system':
       addFeed(fx);
-      if (fx.chime === 'done') { sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
+      if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
       if (fx.chime === 'start') { sound.start_(); if (document.hidden) notify(APP, fx.text); }
       break;
     case 'react': world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
@@ -423,7 +450,7 @@ function handleFx(fx) {
       if (fx.to === me) { sound.nudge(); toast(`${fx.name} asked to pause`, 'warm', { label: 'Pause for all', fn: () => conn.act({ type: 'pause' }) }); notify(`${fx.name} asked to pause`, 'Tap to open the garden.'); }
       else if (fx.from === me) toast('Asked the host to pause');
       break;
-    case 'post': if (!$('boardPanel').hidden) renderBoard(); else if (fx.from !== me) toast(`${fx.name} posted on the board`); break;
+    case 'post': if (isMuted(fx.from)) break; if (!$('boardPanel').hidden) renderBoard(); else if (fx.from !== me) toast(`${fx.name} posted on the board`); break;
     case 'emote':
       world.emote(fx.from, fx.emote);
       if (fx.emote === 'cheer') world.float(fx.from, '🎉');
@@ -435,8 +462,9 @@ function handleFx(fx) {
       world.float(fx.from, '🙌'); sound.chime(0.06, true);
       if (fx.to === me) toast(`${fx.name} gave you a high five`, 'warm', { label: 'High five back', fn: () => conn.act({ type: 'highfive', to: fx.from }) });
       break;
-    case 'thought': world.say(fx.from, fx.text, 'thought', 7000); addFeed({ kind: 'system', text: `${nameOf(fx.from)} is thinking: “${fx.text}”` }); break;
+    case 'thought': if (isMuted(fx.from)) break; world.say(fx.from, fx.text, 'thought', 7000); addFeed({ kind: 'system', text: `${nameOf(fx.from)} is thinking: “${fx.text}”` }); break;
     case 'chat':
+      if (isMuted(fx.from)) break;
       world.say(fx.from, fx.text, 'chat', 5000); addFeed(fx);
       if (fx.from !== me && $('feed').hidden) { unread++; $('chatBadge').hidden = false; $('chatBadge').textContent = unread; sound.pop(); }
       break;
@@ -463,21 +491,65 @@ function handleFx(fx) {
   }
 }
 
+const KIND_LABEL = { pet: 'Pet', hat: 'Headwear', extra: 'Accessory' };
+// Put new things on straight away, so an unlock is something you can see.
+function wearNew(items) {
+  const a = { ...profile.avatar };
+  for (const k of ['pet', 'hat', 'extra']) { const it = items.find(u => u.kind === k); if (it) a[k] = it.id; }
+  profile.avatar = cleanAvatar(a, myLevel().level, myStats.badges || []); saveProfile();
+  if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: profile.name });
+  markSeen(items);
+}
+const seenKey = () => 'fg.seen.' + (conn.user?.id || 'demo');
+function markSeen(items) { const seen = new Set(jget(seenKey())); items.forEach(i => seen.add(i.kind + ':' + i.id)); jset(seenKey(), [...seen]); }
+// Anything unlocked that you haven't been shown yet (for example a new pet added to a milestone you already have).
+function unseenUnlocks() {
+  const seen = new Set(jget(seenKey())), lv = myLevel().level, badges = myStats.badges || [];
+  const out = [];
+  for (const [kind, list] of Object.entries(COSMETICS)) if (kind !== 'color') for (const c of list) if (c.id !== 'none' && (c.badge || c.level > 1) && isUnlocked(kind, c.id, lv, badges) && !seen.has(kind + ':' + c.id)) out.push({ kind, ...c });
+  return out;
+}
+function showUnlocks(items, { title, sub, level, badges = [] }) {
+  const rows = [
+    ...badges.map(id => { const b = BADGES.find(x => x.id === id); if (!b) return ''; const r = rewardsFor(id); return `<li class="ul-badge"><span class="ulIcon">✦</span><div><b>${esc(b.label)}</b><small>${esc(b.text)}${r.length ? ` · unlocks ${esc(r.map(x => x.label).join(' and '))}` : ''}</small></div></li>`; }),
+    ...items.map(u => `<li><span class="ulIcon">${u.kind === 'pet' ? '🐾' : u.kind === 'hat' ? '🎩' : '✿'}</span><div><b>${esc(u.label)}</b><small>${KIND_LABEL[u.kind] || 'Item'}</small></div></li>`),
+  ].join('');
+  dialog(`<div class="celebrate">${level ? `<div class="bigLv">${level}</div>` : '<div class="bigLv star">✦</div>'}
+    <h2>${esc(title)}</h2><p>${esc(sub)}</p>
+    <ul class="unlocks">${rows}</ul></div>
+    <div class="dlgFoot">${items.length ? '<button class="btn" type="button" id="lookAv">See wardrobe</button><button class="btn primary" type="button" id="wearIt">Wear it now</button>' : '<button class="btn primary">Lovely</button>'}</div>`, b => {
+    b.querySelector('#wearIt')?.addEventListener('click', () => { wearNew(items); dlg.close(); toast(`You're wearing your new ${items.length > 1 ? 'things' : items[0].label}. Change anytime in Your character.`, 'warm'); });
+    b.querySelector('#lookAv')?.addEventListener('click', () => { markSeen(items); openAvatar(); });
+  });
+}
+
+let lastRoundDoneAt = 0;
 function onProgress(p) {
+  // let the round's full bloom and summary play first
+  const wait = lastRoundDoneAt + 5800 - Date.now();
+  if (wait > 0) return setTimeout(() => onProgress(p), wait);
   renderLevel();
   if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
   if (p.toLevel > p.fromLevel || p.unlocks.length || p.newBadges.length) {
     sound.done();
     if (p.toLevel > p.fromLevel) confetti(180);
-    const lv = myLevel();
-    const unl = p.unlocks.map(u => `<li><b>${esc(u.label)}</b><span>${u.kind === 'pet' ? 'New friend' : u.kind === 'hat' ? 'Headwear' : 'Accessory'}</span></li>`).join('');
-    const badges = p.newBadges.map(id => BADGES.find(b => b.id === id)).filter(Boolean).map(b => `<li><b>${esc(b.label)}</b><span>Milestone</span></li>`).join('');
-    dialog(`<div class="celebrate"><div class="bigLv">${lv.level}</div>
-      <h2>${p.toLevel > p.fromLevel ? `Level ${lv.level}: ${esc(lv.title)}` : 'Something new grew'}</h2>
-      <p>${p.toLevel > p.fromLevel ? 'Your focus is paying off. Here’s what you unlocked:' : 'You reached a milestone.'}</p>
-      <ul class="unlocks">${unl}${badges}</ul></div>
-      <div class="dlgFoot">${p.unlocks.length ? '<button class="btn" type="button" id="tryOn">Try it on</button>' : ''}<button class="btn primary">Lovely</button></div>`, b => b.querySelector('#tryOn')?.addEventListener('click', openAvatar));
+    const lv = myLevel(), up = p.toLevel > p.fromLevel;
+    showUnlocks(p.unlocks, {
+      level: up ? lv.level : 0,
+      title: up ? `Level ${lv.level}: ${lv.title}` : 'You earned a milestone',
+      sub: p.unlocks.length ? 'Here’s what’s new for your character:' : up ? 'Your focus is paying off.' : 'Nice work.',
+      badges: p.newBadges,
+    });
+    markSeen(p.unlocks);
   }
+}
+function checkUnseen() {
+  const items = unseenUnlocks(); if (!items.length) return;
+  setTimeout(() => {
+    if (dlg.open) return;
+    showUnlocks(items, { title: 'New in your wardrobe', sub: 'You’ve unlocked these with your milestones and levels:' });
+    markSeen(items);
+  }, 900);
 }
 
 function askReflection() {
@@ -597,7 +669,7 @@ function openMember(id) {
     ${isMe ? `<div class="field">Your mood<div class="chips">${MOODS.map(x => `<button type="button" class="chip" data-m="${x}" aria-pressed="${x === (m.mood || '')}">${x || 'None'}</button>`).join('')}</div></div>
       <div class="dlgFoot"><button class="btn" type="button" id="dressBtn">Dress up</button><button class="btn primary">Done</button></div>`
     : `<div class="dlgFoot" style="justify-content:stretch"><button type="button" class="btn primary" id="nudgeBtn">Nudge to focus</button><button type="button" class="btn" id="hfBtn">High five</button><button type="button" class="btn" id="loveBtn">Send 💛</button></div>
-      <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}</div>`}`, b => {
+      <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}<button type="button" class="btn ghost" id="muteBtn">${isMuted(id) ? 'Unmute' : 'Mute'}</button></div>`}`, b => {
     if (isMe) {
       b.querySelectorAll('[data-m]').forEach(c => c.onclick = () => { conn.act({ type: 'mood', mood: c.dataset.m }); dlg.close(); });
       b.querySelector('#dressBtn').onclick = () => openAvatar();
@@ -606,6 +678,7 @@ function openMember(id) {
       b.querySelector('#hfBtn').onclick = () => { conn.act({ type: 'highfive', to: id }); dlg.close(); };
       b.querySelector('#loveBtn').onclick = () => { conn.act({ type: 'react', emoji: '💛' }); world.float(id, '💛'); dlg.close(); };
       b.querySelector('#friendBtn')?.addEventListener('click', () => { conn.friend('add', id); toast(`Friend request sent to ${m.name}`); dlg.close(); });
+      b.querySelector('#muteBtn').onclick = () => { const on = !isMuted(id); setMuted(id, on); toast(on ? `${m.name} is muted for you. Their messages and posts won’t show.` : `${m.name} is unmuted.`); renderBoard(); dlg.close(); };
       b.querySelector('#hostBtn')?.addEventListener('click', () => confirmDlg(`Make ${m.name} the host?`, 'They’ll control the timer for everyone, and you won’t be able to change it.', 'Make host', () => conn.act({ type: 'transfer', to: id })));
     }
   });
@@ -705,9 +778,17 @@ function renderBoard() {
   $('boardTitle').textContent = state.official ? `${state.name} board` : 'Community board';
   $('boardPrompt').textContent = state.official?.prompt || 'Share a win or what you’re working on';
   $('postInput').placeholder = state.official?.prompt || 'Share a win or what you’re working on';
-  const posts = state.board || [];
-  $('boardList').innerHTML = posts.length ? posts.map(p => `<li><div><b>${esc(p.name)}</b><span class="when">${ago(p.at)}</span></div><p>${esc(p.text)}</p><button type="button" class="cheer${p.cheers.includes(me) ? ' on' : ''}" data-id="${esc(p.id)}">🎉 ${p.cheers.length || ''}</button></li>`).join('') : '<li class="empty">Nothing here yet. Be the first to post.</li>';
+  const posts = (state.board || []).filter(p => !isMuted(p.uid));
+  const reported = new Set(jget('fg.reported'));
+  $('boardList').innerHTML = posts.length ? posts.map(p => {
+    const mine = p.uid === me, canDel = mine || state.hostId === me;
+    return `<li><div class="postHead"><b>${esc(p.name)}</b><span class="when">${ago(p.at)}</span></div><p>${esc(p.text)}</p>
+      <div class="postFoot"><button type="button" class="cheer${p.cheers.includes(me) ? ' on' : ''}" data-id="${esc(p.id)}" aria-label="Cheer">🎉 ${p.cheers.length || ''}</button>
+      ${canDel ? `<button type="button" class="postAct" data-del="${esc(p.id)}">${mine ? 'Delete' : 'Remove'}</button>` : reported.has(p.id) ? '<span class="postAct done">Reported</span>' : `<button type="button" class="postAct" data-rep="${esc(p.id)}">Report</button>`}</div></li>`;
+  }).join('') : '<li class="empty">Nothing here yet. Be the first to share a small win.</li>';
   $('boardList').querySelectorAll('[data-id]').forEach(b => b.onclick = () => { conn.act({ type: 'cheerPost', id: b.dataset.id }); b.classList.add('on', 'pop'); });
+  $('boardList').querySelectorAll('[data-del]').forEach(b => b.onclick = () => conn.act({ type: 'deletePost', id: b.dataset.del }));
+  $('boardList').querySelectorAll('[data-rep]').forEach(b => b.onclick = () => confirmDlg('Report this post?', 'If a few people report it, it’s hidden for everyone. Please only report posts that are unkind, spam or unsafe.', 'Report', () => { conn.act({ type: 'reportPost', id: b.dataset.rep }); reported.add(b.dataset.rep); jset('fg.reported', [...reported].slice(-200)); renderBoard(); }));
 }
 function ago(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; }
 
@@ -730,7 +811,7 @@ async function loadWorlds() {
   const locked = !myStats.tutorial;
   box.innerHTML = `<h2>Community worlds</h2>
     ${locked ? '<p class="fine lockNote">Finish the 1-minute tutorial above to unlock these.</p>' : ''}
-    <div class="commWorlds${locked ? ' locked' : ''}">${worlds.map(w => `<button type="button" class="cw w-${esc(w.theme)}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><b>${esc(w.name)}</b><span>${esc(w.blurb || 'Made by the community')}</span><small>${w.online ? `${w.online} here · ${w.focusing} focusing` : 'Quiet right now'}</small></button>`).join('')}</div>`;
+    <div class="commWorlds${locked ? ' locked' : ''}">${worlds.map(w => `<button type="button" class="cw w-${esc(w.theme)}${w.online ? ' live' : ''}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><b>${esc(w.name)}</b><span>${esc(w.blurb || (w.by ? `A world by ${w.by}` : 'A world from the community'))}</span><small>${w.online ? `${w.online} here · ${w.focusing} focusing` : 'Quiet right now'}</small></button>`).join('')}</div>`;
   box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => enterRoom(b.dataset.w));
 }
 
@@ -802,7 +883,7 @@ function openJourney() {
     </div>
     <div class="week">${wk.map(w => `<div class="${w.today ? 'today' : ''}"><i style="height:${Math.max(3, (w.min / max) * 100)}%" title="${w.min} min"></i>${esc(w.label)}</div>`).join('')}</div>
     <h3>Milestones</h3>
-    <div class="badges">${BADGES.map(b => { const has = (s.badges || []).includes(b.id); return `<div class="badge${has ? ' got' : ''}"><b>${esc(b.label)}</b><span>${esc(b.text)}</span></div>`; }).join('')}</div>
+    <div class="badges">${BADGES.map(b => { const has = (s.badges || []).includes(b.id); return `<div class="badge${has ? ' got' : ''}"><b>${esc(b.label)}</b><span>${esc(b.text)}</span>${rewardsFor(b.id).length ? `<em>${has ? 'Unlocked' : 'Unlocks'} ${esc(rewardsFor(b.id).map(r => r.label).join(', '))}</em>` : ''}</div>`; }).join('')}</div>
     <div id="shareOut"></div>
     <div class="dlgFoot"><button class="btn" type="button" id="shareBtn">Share my card</button><button class="btn primary">Done</button></div>`, b => {
     b.querySelector('#shareBtn').onclick = () => shareCard(b.querySelector('#shareOut'));
@@ -844,7 +925,7 @@ function openMenu() {
       ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mTimer">Timer lengths</button>' : ''}
       <button type="button" class="btn" id="mCheer">Cheer everyone on</button>
       <button type="button" class="btn" id="mUnlocks">What the garden grows next</button>
-      ${state.hostId === me && !state.official ? `<button type="button" class="btn" id="mRename">Rename this garden</button><button type="button" class="btn" id="mPublic">${state.isPublic ? 'Make this world private' : 'List this world in community worlds'}</button>` : ''}
+      ${state.hostId === me && !state.official ? `<button type="button" class="btn" id="mRename">Rename this garden</button><button type="button" class="btn" id="mPublic" ${!state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? 'disabled' : ''}>${state.isPublic ? 'Make this world private' : myLevel().level < PUBLIC_WORLD_LEVEL ? `List for everyone (opens at level ${PUBLIC_WORLD_LEVEL})` : 'List this world in community worlds'}</button>` : ''}
       <button type="button" class="btn" id="mAlerts">Get alerts when I’m away</button>
       ${'Notification' in window ? `<button type="button" class="btn" id="mNotify">${store.get('fg.notify') === 'on' ? 'Turn off nudge alerts' : 'Alert me when nudged'}</button>` : ''}
       ${!standalone ? `<button type="button" class="btn" id="mInstall">Add to Home Screen</button>` : ''}

@@ -1,7 +1,8 @@
 // In-page stand-in for the server, with three pretend friends, so the app
 // can be tried without any backend. Same room rules as the real server.
 import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
-import { levelFromXp } from './progression.js';
+import { levelFromXp, PUBLIC_WORLD_LEVEL } from './progression.js';
+import { moderate } from './moderation.js';
 
 const FRIENDS = [
   { id: 'bot-juniper', name: 'Juniper', level: 7, badges: ['together'], avatar: { color: '#9fd3c7', accent: '#2f5d62', hat: 'flower', extra: 'scarf', pet: 'cat', shape: 'round', face: 'happy' } },
@@ -41,14 +42,20 @@ export class DemoConnection {
   async restore() { this.user = this.loadUser(); return this.user; }
   async signInGuest(name) {
     this.user = this.loadUser() || { id: 'me-' + Math.random().toString(36).slice(2, 9), stats: emptyStats(), rooms: [] };
-    this.user.name = name || this.user.name || 'You';
+    const n = moderate(name || this.user.name || 'You', { where: 'name' });
+    if (!n.ok) throw new Error(n.reason);
+    this.user.name = n.text;
     this.saveUser();
     return this.user;
   }
   async signInGoogle() { throw new Error('Google sign-in works once the app is online.'); }
   signOut() { this.store.del('fg.demoUser'); this.user = null; }
 
-  async create(opts) { this.pendingOpts = opts; return 'demo' + Math.random().toString(36).slice(2, 6); }
+  async create(opts) {
+    const n = moderate(opts.name || 'Our garden', { where: 'world' });
+    if (!n.ok) throw new Error(n.reason);
+    if (opts.isPublic && levelFromXp(this.user.stats.xp || 0) < PUBLIC_WORLD_LEVEL) throw new Error(`Listing a world for everyone opens at level ${PUBLIC_WORLD_LEVEL}. Invite links still work for friends.`);
+    this.pendingOpts = { ...opts, name: n.text }; return 'demo' + Math.random().toString(36).slice(2, 6); }
 
   async join(roomId, profile) {
     this.stop();

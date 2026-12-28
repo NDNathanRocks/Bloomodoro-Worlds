@@ -28,7 +28,17 @@ the same timer, and their characters (and pets) tend a 3D garden that grows ever
 - **Friends and community worlds:** add friends from a world and see when they're focusing.
   After a short first-round tutorial, anyone can join the always-on community worlds (Job Hunt
   HQ, Study Hall, Deep Work Den), which run rounds on their own and have a small wins board.
-  Hosts can also list their own world publicly.
+  Listing your own world for everyone opens at level 12, up to 2 worlds each.
+- **Kind by default:** hateful slurs, sexual content and "kill yourself" style messages are
+  blocked (even with spaced-out letters or look-alike numbers), everyday swearing is softened
+  with dots, and links, emails, phone numbers and social handles are kept out of community
+  worlds. People who flood the chat are slowed down, three blocked messages in 10 minutes pause
+  someone's chat for 10 minutes, board posts can be reported (three reports or the host hides
+  them), and anyone can mute someone for themselves. The server has the final say on all of it.
+- **The bloom:** the big flower in the middle opens with the round, glows through the last
+  stretch, and bursts into full bloom with a petal storm and a beam of light when a round ends.
+- **A reward for every milestone:** each milestone unlocks something (Night owl brings Hoot the
+  owl), and new things can be worn with one tap.
 - **Sound moods** made live in the browser: World sounds, Lo-fi cafe, Rainy cabin, Forest
   morning, Ocean night and Deep focus, with music volume and a fine-tune mixer.
 - **Lock screen timer:** while sound is on, the round shows on the phone's lock screen with a

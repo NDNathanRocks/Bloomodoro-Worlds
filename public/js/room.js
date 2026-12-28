@@ -3,7 +3,8 @@
 // absolute `endsAt` time, and every client counts down to that same moment.
 // That is what keeps a group in step even when a phone sleeps or a tab lags.
 
-import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS } from './progression.js';
+import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL } from './progression.js';
+import { moderate, REACTIONS } from './moderation.js';
 
 export const THEMES = ['meadow', 'frost', 'dunes', 'tide'];
 
@@ -114,7 +115,7 @@ export class RoomCore {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings,
       phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft,
       round: this.round, startedBy: this.startedBy, version: this.version, serverNow: this.now(),
-      hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, board: this.board.slice(0, 30),
+      hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, board: this.board.filter(p => !p.hidden).slice(0, 30).map(({ reports, ...p }) => p),
       garden: this.garden,
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
@@ -203,7 +204,7 @@ export class RoomCore {
         small.g = Math.min(1, small.g + 0.5);
         continue;
       }
-      const ang = r() * Math.PI * 2, rad = 1.6 + Math.sqrt(r()) * 6.2;
+      const ang = r() * Math.PI * 2, rad = 2.1 + Math.sqrt(r()) * 5.8;
       this.garden.plants.push({
         id: `${this.garden.sessions}-${m.id.slice(-4)}-${Math.floor(r() * 1e4)}`,
         kind: PLANT_KINDS[Math.floor(r() * PLANT_KINDS.length)],
@@ -256,6 +257,30 @@ export class RoomCore {
 
   canControl(userId) { return !this.official && userId === this.hostId; }
 
+  // Every message passes through here: kindness filter, flood control, and a
+  // short time-out for anyone who keeps posting hateful things.
+  speak(m, text, where, t) {
+    const deny = reason => { if (reason) this.emit('fx', { kind: 'denied', to: m.id, at: t, text: reason }); return null; };
+    if (m.mutedUntil > t) return deny(`You can send messages again in ${Math.ceil((m.mutedUntil - t) / 60000)} min.`);
+    const r = moderate(text, { where, open: !!(this.official || this.isPublic) });
+    if (!r.ok) {
+      if (r.severe) {
+        m.strikes = (m.strikes || []).filter(x => t - x < 10 * 60000).concat(t);
+        if (m.strikes.length >= 3) { m.mutedUntil = t + 10 * 60000; m.strikes = []; return deny('You’ve been paused from chatting for 10 minutes. Please keep this space kind.'); }
+      }
+      return deny(r.reason);
+    }
+    if (where === 'chat' || where === 'board') {
+      m.sent = (m.sent || []).filter(x => t - x < 15000);
+      const cap = where === 'board' ? 2 : 6;
+      if (m.sent.length >= cap) return deny('Slow down a little. You can send more in a few seconds.');
+      const key = r.text.toLowerCase();
+      if (m.lastText === key && t - (m.lastTextAt || 0) < 60000) return deny('You just sent that.');
+      m.sent.push(t); m.lastText = key; m.lastTextAt = t;
+    }
+    return r.text;
+  }
+
   // --- actions from members -----------------------------------------------
   act(userId, msg = {}) {
     const m = this.members.get(userId);
@@ -277,17 +302,33 @@ export class RoomCore {
         break;
       }
       case 'public':
+        if (msg.value && (m.level || 1) < PUBLIC_WORLD_LEVEL) { this.emit('fx', { kind: 'denied', to: m.id, at: t, text: `Listing a world for everyone opens at level ${PUBLIC_WORLD_LEVEL}.` }); break; }
         this.isPublic = !!msg.value;
         this.emit('fx', { kind: 'system', text: this.isPublic ? `${m.name} opened this world to the community` : `${m.name} made this world private`, at: t });
         this.changed();
         break;
       case 'post': {
-        const text = clean(msg.text, 140);
-        if (!text || !(this.official || this.isPublic)) break;
-        this.board.unshift({ id: `${t.toString(36)}${Math.floor(Math.random() * 1e4)}`, uid: m.id, name: m.name, text, at: t, cheers: [] });
+        if (!(this.official || this.isPublic)) break;
+        const text = this.speak(m, clean(msg.text, 140), 'board', t);
+        if (!text) break;
+        this.board.unshift({ id: `${t.toString(36)}${Math.floor(Math.random() * 1e4)}`, uid: m.id, name: m.name, text, at: t, cheers: [], reports: [] });
         this.board = this.board.slice(0, 40);
         this.emit('fx', { kind: 'post', from: m.id, name: m.name, text, at: t });
         this.changed();
+        break;
+      }
+      case 'reportPost': {
+        const p = this.board.find(x => x.id === msg.id);
+        if (!p || p.uid === m.id) break;
+        p.reports = [...new Set([...(p.reports || []), m.id])];
+        // three reports, or the host, takes a post down
+        if (p.reports.length >= 3 || m.id === this.hostId) { p.hidden = true; this.changed(); }
+        this.emit('fx', { kind: 'denied', to: m.id, at: t, text: 'Thanks. We’ll hide it if others report it too.' });
+        break;
+      }
+      case 'deletePost': {
+        const p = this.board.find(x => x.id === msg.id);
+        if (p && (p.uid === m.id || m.id === this.hostId)) { this.board = this.board.filter(x => x !== p); this.changed(); }
         break;
       }
       case 'cheerPost': {
@@ -336,11 +377,15 @@ export class RoomCore {
       case 'theme':
         if (THEMES.includes(msg.theme) && msg.theme !== this.theme) { this.theme = msg.theme; this.emit('fx', { kind: 'system', text: `${m.name} moved the garden to a new world`, at: t }); this.changed(); }
         break;
-      case 'rename':
-        this.name = clean(msg.name, 40) || this.name; this.changed();
+      case 'rename': {
+        const n = this.speak(m, clean(msg.name, 40), 'world', t);
+        if (n) { this.name = n; this.changed(); }
         break;
+      }
       case 'avatar':
-        m.avatar = cleanAvatar(msg.avatar, m.level, m.badges); if (msg.name) m.name = clean(msg.name, 24) || m.name; this.changed();
+        m.avatar = cleanAvatar(msg.avatar, m.level, m.badges);
+        if (msg.name && clean(msg.name, 24) !== m.name) { const n = this.speak(m, clean(msg.name, 24), 'name', t); if (n) m.name = n; }
+        this.changed();
         break;
       case 'mood':
         m.mood = clean(msg.mood, 4); this.changed();
@@ -355,25 +400,33 @@ export class RoomCore {
         this.emit('move', { id: m.id, pos: m.pos });
         break;
       }
-      case 'intent':
-        m.intent = clean(msg.text, 60); this.changed();
+      case 'intent': {
+        const raw = clean(msg.text, 60);
+        m.intent = raw ? (this.speak(m, raw, 'intent', t) || '') : ''; this.changed();
         break;
+      }
       case 'highfive': {
         const to = this.members.get(msg.to);
         if (to && to.id !== m.id) this.emit('fx', { kind: 'highfive', from: m.id, to: to.id, name: m.name, toName: to.name, at: t });
         break;
       }
       case 'react':
-        this.emit('fx', { kind: 'react', from: m.id, emoji: clean(msg.emoji, 8), at: t });
+        if (!REACTIONS.includes(msg.emoji)) break;
+        m.reacts = (m.reacts || []).filter(x => t - x < 5000);
+        if (m.reacts.length >= 12) break;
+        m.reacts.push(t);
+        this.emit('fx', { kind: 'react', from: m.id, emoji: msg.emoji, at: t });
         break;
       case 'emote':
         if (['wave', 'dance', 'cheer', 'sleep', 'hug', 'water'].includes(msg.emote)) this.emit('fx', { kind: 'emote', from: m.id, emote: msg.emote, at: t });
         break;
-      case 'thought':
-        this.emit('fx', { kind: 'thought', from: m.id, text: clean(msg.text, 80), at: t });
+      case 'thought': {
+        const text = this.speak(m, clean(msg.text, 80), 'chat', t);
+        if (text) this.emit('fx', { kind: 'thought', from: m.id, text, at: t });
         break;
+      }
       case 'chat': {
-        const text = clean(msg.text, 280);
+        const text = this.speak(m, clean(msg.text, 280), 'chat', t);
         if (text) this.emit('fx', { kind: 'chat', from: m.id, name: m.name, text, at: t });
         break;
       }
