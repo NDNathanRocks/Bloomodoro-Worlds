@@ -9,6 +9,8 @@ export const landmarkLabel = (theme, l) => LANDMARK_LABELS[theme]?.[l.id] || l.l
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 const lerp = (a, b, t) => a + (b - a) * t;
+// how each body type is shaped: width, height, depth
+const BODY_SCALE = { round: [1.08, 1, 1.08], tall: [1, 1.25, 1], tiny: [0.85, 0.8, 0.85], chonky: [1.3, 0.92, 1.25], bear: [1.12, 1, 1.1], kitty: [1, 1.04, 1], bunbun: [0.98, 0.96, 0.98], dino: [1.1, 1.05, 1.15], sprout: [0.92, 0.9, 0.92] };
 
 export const THEME_INFO = {
   meadow: { label: 'Blossom Meadow', sky: ['#ffd7b0', '#f7a8a0', '#8fb8de'], ground: '#9cc57a', dirt: '#b98b5e', rock: '#9b8a7a', fog: '#f6c6b0', sun: '#fff1d6', hemi: ['#ffe9d0', '#7a9a6a'], particle: 'fireflies', night: false },
@@ -54,9 +56,9 @@ class Avatar {
 
   build(cfg) {
     this.cfg = cfg;
-    this.inner.clear();
+    this.inner.clear(); this.tail = null;
     const body = new THREE.Mesh(BODY, M(cfg.color));
-    const sc = cfg.shape === 'tall' ? [1, 1.25, 1] : cfg.shape === 'tiny' ? [0.85, 0.8, 0.85] : [1.08, 1, 1.08];
+    const sc = BODY_SCALE[cfg.shape] || BODY_SCALE.round;
     body.scale.set(...sc); body.position.y = 0.62 * sc[1]; body.castShadow = true;
     const head = new THREE.Mesh(HEAD, M(cfg.color));
     head.position.y = 1.28 * sc[1] + 0.05; head.castShadow = true;
@@ -85,6 +87,14 @@ class Avatar {
     this.footL.position.set(-0.17, 0.1, 0.05); this.footR.position.set(0.17, 0.1, 0.05);
     this.footL.scale.set(1, 0.7, 1.3); this.footR.scale.set(1, 0.7, 1.3);
     this.inner.add(this.armL, this.armR, this.footL, this.footR);
+    // body types with a little extra personality
+    const kind = cfg.shape, bodyM = M(cfg.color), dark = M(shade(cfg.color, -0.12)), light = M(shade(cfg.color, 0.12));
+    const hy = head.position.y;
+    if (kind === 'bear') for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), bodyM); e.position.set(x * 0.3, hy + 0.3, -0.02); e.scale.z = 0.7; const inEar = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), light); inEar.position.set(0, 0, 0.07); inEar.scale.z = 0.5; e.add(inEar); this.inner.add(e); }
+    if (kind === 'kitty') { for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.26, 4), bodyM); e.position.set(x * 0.26, hy + 0.36, 0); e.rotation.z = -x * 0.25; this.inner.add(e); } const tail = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 8, 16, Math.PI * 1.2), bodyM); tail.position.set(0.12, 0.5 * sc[1], -0.42 * sc[2]); tail.rotation.set(0, Math.PI / 2, 0.6); tail.userData.y0 = Math.PI / 2; this.inner.add(tail); this.tail = tail; }
+    if (kind === 'dino') { for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 4), M(cfg.accent)); c.position.set(0, hy + 0.38 - i * 0.07, -0.05 - i * 0.14); c.rotation.x = -0.35 - i * 0.3; this.inner.add(c); }  for (let i = 0; i < 5; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 4), M(cfg.accent)); const a = -0.3 + i * 0.32; sp.position.set(0, hy + 0.2 - i * 0.3 * sc[1] + 0.1, -0.36 - Math.sin(a) * 0.02); sp.rotation.x = -0.5 - i * 0.15; this.inner.add(sp); } const tail = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.6, 8), bodyM); tail.position.set(0, 0.32, -0.55 * sc[2]); tail.rotation.x = -1.2; this.inner.add(tail); this.tail = tail; }
+    if (kind === 'bunbun') for (const x of [-1, 1]) { const e = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.34, 4, 10), bodyM); e.position.set(x * 0.16, hy + 0.5, -0.02); e.rotation.z = -x * 0.18; const inEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.24, 4, 8), M('#ffc4d4')); inEar.position.z = 0.045; e.add(inEar); this.inner.add(e); }
+    if (kind === 'sprout') { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.25, 5), M('#5a9442')); st.position.y = hy + 0.48; this.inner.add(st); for (const x of [-1, 1]) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 6), M('#7fc45a')); l.scale.set(1.4, 0.25, 0.7); l.position.set(x * 0.1, hy + 0.6, 0); l.rotation.z = x * 0.4; this.inner.add(l); } }
     const extra = buildExtra(cfg.extra, cfg.accent, sc);
     if (extra) this.inner.add(extra);
     const hat = buildHat(cfg.hat, cfg.accent, cfg.color);
@@ -131,6 +141,7 @@ class Avatar {
   play(emote) { this.emote = emote; this.emoteT = 0; }
 
   update(dt, t, phase) {
+    if (this.tail) this.tail.rotation.y = (this.tail.userData.y0 ?? 0) + Math.sin(t * 3.2) * 0.25;
     // auto-tending while the group focuses
     if (phase === 'focus' && this.world.plants.size && !this.manual) {
       if (!this.task || this.taskT <= 0) {

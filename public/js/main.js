@@ -703,6 +703,8 @@ function wireRoomUI() {
   $('brClose').onclick = () => { $('breathe').hidden = true; clearTimeout(breatheTimer); };
   renderModes();
   $('menuBtn').onclick = openMenu;
+  $('roomTitle').parentElement.onclick = () => (state?.hostId === me && !state.official ? openRename() : openMenu());
+  $('roomTitle').parentElement.style.cursor = 'pointer';
   $('chatBtn').onclick = () => { closeSheet(); $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
   $('feedClose').onclick = () => ($('feed').hidden = true);
   $('boardBtn').onclick = () => { $('boardPanel').hidden = !$('boardPanel').hidden; $('feed').hidden = true; renderBoard(); };
@@ -1042,7 +1044,7 @@ const ITEM_ICON = {
   extra: { none: '○', glasses: '👓', backpack: '🎒', flowerpin: '🌼', scarf: '🧣', cape: '🦸', headphones: '🎧' },
   pet: { none: '○', chick: '🐤', cat: '🐈', bunny: '🐇', fox: '🦊', sprite: '✨', owl: '🦉', turtle: '🐢', dragon: '🐉' },
 };
-const SHAPES = [['round', 'Round', '●'], ['tall', 'Tall', '▮'], ['tiny', 'Tiny', '•']];
+const SHAPES = [['round', 'Round', '🫧'], ['tall', 'Tall', '🥚'], ['tiny', 'Tiny', '🫘'], ['chonky', 'Chonky', '🍙'], ['bear', 'Bear', '🐻'], ['kitty', 'Kitty', '🐱'], ['bunbun', 'Bunny', '🐰'], ['dino', 'Dino', '🦖'], ['sprout', 'Sprout', '🌱']];
 const FACES = [['happy', 'Happy', '◡'], ['sleepy', 'Sleepy', '‿'], ['wink', 'Wink', ';)'], ['cat', 'Whiskers', 'ω']];
 let avTab = 'look';
 function openAvatar(tab) {
@@ -1064,7 +1066,7 @@ function openAvatar(tab) {
       <label class="field">Name<input id="avName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
       <div class="field">Colour<div class="swatches">${COSMETICS.color.map(c => { const open = isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'aria-disabled="true"'} aria-label="${open ? 'Colour' : 'Unlocks at level ' + c.level}" title="${open ? '' : 'Level ' + c.level}"></button>`; }).join('')}</div></div>
       <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim colour"></button>`).join('')}</div></div>
-      <div class="field">Shape<div class="seg">${SHAPES.map(([k, l, i]) => `<button type="button" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}"><span>${i}</span>${l}</button>`).join('')}</div></div>
+      <div class="field">Body<div class="seg bodies">${SHAPES.map(([k, l, i]) => `<button type="button" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}"><span>${i}</span>${l}</button>`).join('')}</div></div>
       <div class="field">Face<div class="seg">${FACES.map(([k, l, i]) => `<button type="button" data-k="face" data-v="${k}" aria-pressed="${k === a.face}"><span>${i}</span>${l}</button>`).join('')}</div></div>`
     : `<p class="tabHint">${avTab === 'pet' ? 'Pets follow you around the garden and curl up while you focus.' : avTab === 'hat' ? 'Tap to try one on. Locked ones show how to earn them.' : 'Little extras for your character.'}</p><div class="tiles">${COSMETICS[avTab].map(c => tile(avTab, c)).join('')}</div>`;
   dialog(`<div class="avEditor">
@@ -1568,41 +1570,55 @@ async function shareCard(out) {
 }
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
+function openRename() {
+  if (!state || state.hostId !== me || state.official) return;
+  dialog(`<h2>Rename this garden</h2><p class="fine">Everyone here sees the new name.</p>
+    <div class="nameRow"><input id="rn" maxlength="40" value="${esc(state.name)}" aria-label="Garden name"><button type="button" class="btn icon" id="rnDice" aria-label="Suggest a name">🎲</button></div>
+    <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="okBtn">Save name</button></div>`, x => {
+    const inp = x.querySelector('#rn'); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    x.querySelector('#rnDice').onclick = () => { inp.value = worldName(state.theme); };
+    const save = () => { const v = inp.value.trim(); if (!v) return toast('Give it a name first.'); if (v !== state.name) conn.act({ type: 'rename', name: v }); dlg.close(); };
+    x.querySelector('#okBtn').onclick = save;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  });
+}
+
 function openMenu() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  dialog(`<h2>${esc(state.name)}</h2><p>${esc(THEME_INFO[state.theme].label)} · ${state.garden.plants.length} plants · ${dur(state.garden.totalMin)} grown together</p>
-    <div class="menuList">
-      <button type="button" class="btn" id="mSettings">Profile and settings</button>
-      <button type="button" class="btn" id="mAvatar">Your character and pet</button>
-      <button type="button" class="btn" id="mJourney">Your journey and stats</button>
-      ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mWorld">Move to another world</button>' : ''}
-      ${state.hostId === me && !state.official ? '<button type="button" class="btn" id="mTimer">Timer lengths</button>' : ''}
-      <button type="button" class="btn" id="mCheer">Cheer everyone on</button>
-      <button type="button" class="btn" id="mUnlocks">What the garden grows next</button>
-      ${state.hostId === me && !state.official ? `<button type="button" class="btn" id="mRename">Rename this garden</button><button type="button" class="btn" id="mPublic" ${!state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? 'disabled' : ''}>${state.isPublic ? 'Make this world private' : myLevel().level < PUBLIC_WORLD_LEVEL ? `List for everyone (opens at level ${PUBLIC_WORLD_LEVEL})` : 'List this world in community worlds'}</button>` : ''}
-      <button type="button" class="btn" id="mSafety">Safety${state.locked ? ' · locked' : ''}</button>
-      <button type="button" class="btn" id="mAlerts">Get alerts when I’m away</button>
-      ${'Notification' in window ? `<button type="button" class="btn" id="mNotify">${store.get('fg.notify') === 'on' ? 'Turn off nudge alerts' : 'Alert me when nudged'}</button>` : ''}
-      ${!standalone ? `<button type="button" class="btn" id="mInstall">Add to Home Screen</button>` : ''}
-    </div><div class="dlgFoot"><button class="btn primary">Close</button></div>`, b => {
-    b.querySelector('#mAvatar').onclick = () => openAvatar();
-    b.querySelector('#mSettings').onclick = () => openSettings();
-    b.querySelector('#mSafety').onclick = openSafety;
-    b.querySelector('#mJourney').onclick = openJourney;
-    b.querySelector('#mWorld')?.addEventListener('click', openWorlds);
-    b.querySelector('#mTimer')?.addEventListener('click', openTimerSettings);
-    b.querySelector('#mCheer').onclick = () => { conn.act({ type: 'cheerAll' }); dlg.close(); };
-    b.querySelector('#mPublic')?.addEventListener('click', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });
-    b.querySelector('#mAlerts').onclick = async () => { try { await conn.enablePush(); toast('Alerts on. You’ll hear about pauses, round ends and nudges while you’re away.'); } catch (e) { toast(e.message); } dlg.close(); };
-    b.querySelector('#mRename')?.addEventListener('click', () => dialog(`<h2>Rename garden</h2><input id="rn" maxlength="40" value="${esc(state.name)}"><div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="okBtn">Save</button></div>`, x => x.querySelector('#okBtn').onclick = () => { conn.act({ type: 'rename', name: x.querySelector('#rn').value }); dlg.close(); }));
-    b.querySelector('#mNotify')?.addEventListener('click', async () => {
-      if (store.get('fg.notify') === 'on') { store.set('fg.notify', 'off'); toast('Nudge alerts off'); }
-      else { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); toast(p === 'granted' ? 'You’ll get an alert when someone nudges you.' : 'Alerts are blocked in this browser’s settings.'); }
-      dlg.close();
-    });
-    b.querySelector('#mInstall')?.addEventListener('click', openInstall);
-    b.querySelector('#mUnlocks').onclick = () => dialog(`<h2>What the garden grows next</h2><p>Every person in a round counts toward these.</p><div class="menuList">${LANDMARKS.map(l => `<div class="btn" style="justify-content:space-between;cursor:default"><span>${esc(landmarkLabel(state.theme, l))}</span><span style="color:${state.garden.totalMin >= l.at ? '#3fa58f' : '#7a6156'}">${state.garden.totalMin >= l.at ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</span></div>`).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`);
+  const host = state.hostId === me && !state.official;
+  const row = (id, icon, label, sub = '', extra = '') => `<button type="button" class="mRow" id="${id}" ${extra}><span class="mIc">${icon}</span><span class="mTx"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="mGo">›</span></button>`;
+  dialog(`<div class="menuHead"><h2>${esc(state.name)}</h2><p class="fine">${esc(THEME_INFO[state.theme].label)} · ${state.garden.plants.length} plants · ${dur(state.garden.totalMin)} grown together</p></div>
+    <div class="mGroup"><span class="mHead">This garden</span>
+      ${host ? row('mRename', '✏️', 'Rename', 'Give it a name everyone sees') : ''}
+      ${host ? row('mTimer', '⏱️', 'Timer', `${state.settings.focusMin} min focus · ${state.settings.shortMin} min break`) : ''}
+      ${host ? row('mWorld', '🌍', 'Move to another world', 'Your garden comes along') : ''}
+      ${row('mUnlocks', '🌱', 'What grows next', 'Landmarks your focus unlocks')}
+      ${row('mCheer', '📣', 'Cheer everyone on')}
+      ${host ? row('mPublic', state.isPublic ? '🔒' : '🌐', state.isPublic ? 'Make private' : 'List in community worlds', !state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? `Opens at level ${PUBLIC_WORLD_LEVEL}` : '', !state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? 'disabled' : '') : ''}
+      ${row('mSafety', '🛡️', 'Safety', state.locked ? 'Locked to people who’ve been here' : 'Block, report, lock the world')}
+    </div>
+    <div class="mGroup"><span class="mHead">You</span>
+      ${row('mSettings', '⚙️', 'Profile and settings')}
+      ${row('mAvatar', '🧸', 'Character and pet')}
+      ${row('mJourney', '📈', 'Journey and stats')}
+      ${row('mAlerts', '🔔', 'Alerts while I’m away', 'Round ends, pauses and pings')}
+      ${!standalone ? row('mInstall', '📲', 'Add to Home Screen', 'Full screen, like an app') : ''}
+    </div>
+    <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
+    const on = (id, fn) => b.querySelector('#' + id)?.addEventListener('click', fn);
+    on('mAvatar', () => openAvatar());
+    on('mSettings', () => openSettings());
+    on('mSafety', openSafety);
+    on('mJourney', openJourney);
+    on('mWorld', openWorlds);
+    on('mTimer', openTimerSettings);
+    on('mRename', openRename);
+    on('mCheer', () => { conn.act({ type: 'cheerAll' }); dlg.close(); });
+    on('mPublic', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });
+    on('mAlerts', async () => { try { await conn.enablePush(); toast('Alerts on. You’ll hear about pauses, round ends and pings while you’re away.'); } catch (e) { toast(e.message); } dlg.close(); });
+    on('mInstall', openInstall);
+    on('mUnlocks', () => dialog(`<h2>What grows next</h2><p class="fine">Every person in a round counts toward these.</p><div class="tidyList">${LANDMARKS.map(l => { const done = state.garden.totalMin >= l.at; return `<div class="tidyRow" style="cursor:default"><span>${done ? '✅' : '🌱'}</span><span></span><span><b>${esc(landmarkLabel(state.theme, l))}</b><small>${done ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</small></span></div>`; }).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`));
   });
 }
 

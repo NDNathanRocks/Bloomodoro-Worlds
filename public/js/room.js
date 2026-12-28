@@ -43,7 +43,7 @@ export function cleanAvatar(a, level = null, badges = []) {
     hat: ok('hat', a.hat) ? a.hat : 'leaf',
     extra: ok('extra', a.extra) ? a.extra : 'none',
     pet: ok('pet', a.pet) ? a.pet : 'none',
-    shape: ['round', 'tall', 'tiny'].includes(a.shape) ? a.shape : 'round',
+    shape: ['round', 'tall', 'tiny', 'chonky', 'bear', 'kitty', 'bunbun', 'dino', 'sprout'].includes(a.shape) ? a.shape : 'round',
     face: ['happy', 'sleepy', 'wink', 'cat'].includes(a.face) ? a.face : 'happy',
   };
 }
