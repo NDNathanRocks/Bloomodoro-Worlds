@@ -148,11 +148,12 @@ export class Sound {
     const t = this.ctx.currentTime, L = this.levels, th = this.forceTheme || this.theme;
     const mute = this.recorded ? 0 : 1;
     const set = (g, v) => g && g.gain.setTargetAtTime(v * mute, t, 0.6);
-    set(this.layers.wind, L.ambience * (th === 'frost' ? 0.5 : th === 'dunes' ? 0.45 : th === 'tide' ? 0.12 : 0.2));
-    set(this.layers.waves, L.ambience * (th === 'tide' ? 0.9 : 0));
-    set(this.layers.rain, L.rain * 0.35);
-    set(this.layers.fire, (L.fire + (th === 'frost' ? L.ambience * 0.5 : 0)) * 0.9);
-    set(this.layers.fireBed, (L.fire + (th === 'frost' ? L.ambience * 0.5 : 0)) * 0.25);
+    const warm = th === 'frost' ? 0.5 : th === 'ember' ? 0.8 : th === 'arcane' ? 0.25 : 0;
+    set(this.layers.wind, L.ambience * (th === 'frost' ? 0.5 : th === 'dunes' ? 0.45 : th === 'ember' ? 0.4 : th === 'tide' ? 0.12 : th === 'reef' ? 0.05 : 0.2));
+    set(this.layers.waves, L.ambience * (th === 'tide' ? 0.9 : th === 'reef' ? 0.55 : 0));
+    set(this.layers.rain, (L.rain + (th === 'neon' ? L.ambience * 0.8 : 0)) * 0.35);
+    set(this.layers.fire, (L.fire + L.ambience * warm) * 0.9);
+    set(this.layers.fireBed, (L.fire + L.ambience * warm) * 0.25);
     set(this.layers.brown, this.music === 'brown' ? 0.55 : 0);
   }
 
@@ -166,10 +167,11 @@ export class Sound {
   sprinkle() {
     if (!this.on || !this.ctx || this.recorded) return;
     const L = this.levels, th = this.forceTheme || this.theme;
-    const fire = L.fire + (th === 'frost' ? L.ambience * 0.5 : 0);
+    const fire = L.fire + L.ambience * (th === 'frost' ? 0.5 : th === 'ember' ? 0.8 : th === 'arcane' ? 0.25 : 0);
     if (fire > 0.02 && Math.random() < 0.55) this.crackle(fire);
     if (th === 'meadow' && Math.random() < 0.05 * L.ambience * 2) this.bird();
-    if ((th === 'dunes' || th === 'tide') && Math.random() < 0.025 * L.ambience * 2) this.chime(0.05 * L.ambience, true);
+    if ((th === 'dunes' || th === 'tide' || th === 'arcane' || th === 'reef') && Math.random() < (th === 'arcane' ? 0.05 : 0.025) * L.ambience * 2) this.chime(0.05 * L.ambience, true);
+    if (th === 'reef' && Math.random() < 0.12 * L.ambience) this.drip(0.6);
     if (L.rain > 0.05 && Math.random() < 0.5) this.drip(L.rain);
   }
 

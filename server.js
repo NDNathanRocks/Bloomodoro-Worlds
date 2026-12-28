@@ -186,6 +186,19 @@ app.get('/api/worlds', wrap(async (req, res) => {
   res.json({ worlds: out.slice(0, 30), publicLevel: PUBLIC_WORLD_LEVEL, publicLimit: PUBLIC_WORLD_LIMIT });
 }));
 
+// Your own worlds, newest first, so you can keep growing them.
+app.get('/api/myworlds', wrap(async (req, res) => {
+  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
+  const out = [];
+  for (const id of (u.rooms || []).slice().reverse()) {
+    const live = rooms.get(id), d = live ? live.save() : await store.getRoom(id);
+    if (!d || d.official || (d.bans && d.bans[u.id] != null)) continue;
+    const online = live ? [...live.members.values()].filter(m => m.online).length : 0;
+    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online });
+  }
+  res.json({ worlds: out });
+}));
+
 app.get('/api/push/key', (req, res) => res.json({ key: vapid.publicKey }));
 app.post('/api/push/subscribe', limit('push', 20, 10 * 60000), wrap(async (req, res) => {
   const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
@@ -369,7 +382,7 @@ io.on('connection', async socket => {
     if (opts.name) { const nm = moderate(String(opts.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
     const lv = level(user);
     if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges);
-    user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-8);
+    if (!r.official) user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-24);
     user.roomNames = { ...(user.roomNames || {}), [r.id]: r.name };
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
@@ -417,7 +430,7 @@ io.on('connection', async socket => {
     // strict mode: a gentle alert when you've left the app mid-round
     if (msg.type === 'away' && msg.away && m?.strict && room.phase === 'focus') {
       const r = room;
-      setTimeout(() => { if (m.hidden && r.phase === 'focus' && m.strict) pushTo(user.id, { title: 'Your bloom is waiting 🌱', body: 'Come back within a few seconds to keep this round.', url: '/?room=' + r.id }).catch(() => {}); }, 8000);
+      setTimeout(() => { if (m.hidden && r.phase === 'focus' && m.strict) pushTo(user.id, { title: 'Your bloom is waiting 🌱', body: 'Come back in the next few seconds to keep this round.', url: '/?room=' + r.id }).catch(() => {}); }, 15000);
     }
   });
 

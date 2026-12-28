@@ -107,6 +107,7 @@ export class DemoConnection {
   tutorialDone() { if (this.user.stats.tutorial) return; this.user.stats.tutorial = true; const from = levelFromXp(this.user.stats.xp || 0); this.user.stats.xp = (this.user.stats.xp || 0) + 15; this.saveUser(); this.fire('stats', this.user.stats); this.fire('progress', { fromLevel: from, toLevel: levelFromXp(this.user.stats.xp), newBadges: [], unlocks: [], bonus: 15 }); }
   friend() {}
   async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, level: f.level, week: [312, 185, 96][i], streak: [6, 3, 1][i], online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '' })), requests: [] }; }
+  async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 }] : []; }
   async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
   async enablePush() { throw new Error('Alerts work once you open the real app from your Home Screen.'); }
   async disablePush() {}

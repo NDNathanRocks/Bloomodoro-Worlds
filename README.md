@@ -103,7 +103,7 @@ around a minute. Live rooms keep it awake while people are focusing.
 
 - **Character editor**: tabs for Look, Hats, Extras and Pets, a big live preview, item tiles that show what you're wearing, locks that say how far away they are, and a Surprise me button.
 - **Keeps playing with the screen off**: your sound mood is recorded into a loop the phone plays like music, so ambience continues when the phone is locked.
-- **Strict mode**: 15 seconds of grace, then your sprout wilts for that round (no plant, no XP). A push alert reminds you to come back. On iPhone, Guided Access gives a real lock.
+- **Strict mode**: quick trips of up to 30 seconds at a time are fine; a longer stretch away wilts your sprout for that round (no plant, no XP). A push alert reminds you to come back. On iPhone, Guided Access gives a real lock.
 - **Add to Home Screen** prompt with step-by-step help for iPhone and Android.
 - **Daily quests**, **focus tags** ("where your time goes"), a **friends weekly leaderboard**, a **streak chip** and a **breathing exercise** on breaks.
 - **Social bar**: React (emoji in Cheer, Kind, Calm and Feels groups plus Recent), Emote (your character acts it out), Thought (a bubble with quick ideas) and Aim (your goal and tag for the round, and what everyone else is working on).

@@ -6,7 +6,7 @@
 import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
 
-export const THEMES = ['meadow', 'frost', 'dunes', 'tide'];
+export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember'];
 
 export const DEFAULT_SETTINGS = {
   focusMin: 25,
@@ -58,7 +58,7 @@ function hashStr(str) {
   return h >>> 0;
 }
 
-export const STRICT_GRACE = 15000;
+export const STRICT_GRACE = 30000; // strict mode: the longest you can be away in one go
 const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
 export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
 const REPORTS_TO_REMOVE = 3, REPORT_WINDOW = 30 * 60000, REMOVE_FOR = 60 * 60000;
@@ -173,7 +173,7 @@ export class RoomCore {
     m.newbie = !!user.newbie;
     m.blocked = new Set(Array.isArray(user.blocked) ? user.blocked.slice(0, 300) : []);
     if (!this.allow.includes(m.id)) this.allow.push(m.id);
-    if (m.awaySince) { m.awayMs = (m.awayMs || 0) + (this.now() - m.awaySince); m.awaySince = 0; }
+    if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, this.now() - m.awaySince); m.awaySince = 0; }
     m.hidden = false;
     m.status = this.phase === 'focus' && !this.pausedLeft ? 'focusing' : 'here';
     if (!this.hostId && !this.official) this.hostId = m.id;
@@ -227,12 +227,13 @@ export class RoomCore {
     }
   }
   // how long someone has been out of the app this round
-  awayFor(m, t = this.now()) { return (m.awayMs || 0) + (m.awaySince ? t - m.awaySince : 0); }
+  // the longest single stretch away this round
+  awayFor(m, t = this.now()) { return Math.max(m.awayMs || 0, m.awaySince ? t - m.awaySince : 0); }
 
   finishFocus() {
     const minutes = this.settings.focusMin;
     const t = this.now();
-    // strict mode: leaving the app for more than 15 seconds wilts your sprout this round
+    // strict mode: leaving the app for more than 30 seconds in one go wilts your sprout this round
     const wilted = [...this.members.values()].filter(m => m.online && m.strict && this.awayFor(m, t) > STRICT_GRACE);
     for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(this.awayFor(m, t) / 1000), at: t });
     const present = [...this.members.values()].filter(m => m.online && m.status !== 'away' && !wilted.includes(m));
@@ -448,7 +449,7 @@ export class RoomCore {
       case 'away': // tab hidden or back
         if (!!msg.away !== !!m.hidden) {
           if (msg.away) m.awaySince = t;
-          else if (m.awaySince) { m.awayMs = (m.awayMs || 0) + (t - m.awaySince); m.awaySince = 0; }
+          else if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, t - m.awaySince); m.awaySince = 0; }
         }
         m.hidden = !!msg.away;
         if (this.phase === 'focus') { m.status = msg.away ? 'away' : 'focusing'; this.changed(); }

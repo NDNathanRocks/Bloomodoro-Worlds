@@ -54,6 +54,7 @@
       <div class="row wrap"><button class="btn ghost" id="editAvatar1">Your character</button><button class="btn ghost" id="journey1">Your journey</button></div>
       <div id="tutorialBox"></div>
       <div id="questsBox"></div>
+      <div id="myWorldsBox"></div>
       <div id="friendsBox"></div>
       <div id="worldsBox"></div>
       <h2>Start a world</h2>
@@ -68,7 +69,6 @@
         <input id="joinCode" placeholder="Paste an invite link or code" required>
         <button class="btn" type="submit">Join</button>
       </form>
-      <div id="recent"></div>
     </div>
   </div>
 </section>
@@ -118,7 +118,7 @@
         <button class="icon round" id="skipBtn" aria-label="Skip"></button>
         <button class="icon round" id="timerSettingsBtn" aria-label="Timer settings"></button>
       </div>
-      <div class="modeRow"><button type="button" class="modeChip" id="tagChip"></button><button type="button" class="modeChip" id="strictChip"></button><button type="button" class="modeChip" id="breatheBtn" hidden><span>🫧</span>Take a breath</button></div>
+      <div class="modeRow"><button type="button" class="modeChip" id="tagChip"></button><button type="button" class="modeChip" id="strictChip"></button><button type="button" class="modeChip" id="breatheBtn" hidden><span>🫧</span>Take a breath</button><button type="button" class="modeChip" id="fsBtn" hidden><span>🌙</span>Focus screen</button></div>
       <button class="goalChip" id="goalChip"><span class="goalTrack"><i id="goalFill"></i></span><span id="goalText"></span></button>
     </div>
     <div class="nearPill" id="nearPill" hidden></div>
@@ -140,6 +140,8 @@
 <canvas id="confetti" aria-hidden="true"></canvas>
 <div class="roundDone" id="roundDone" hidden></div>
 <div class="milestone" id="milestone" hidden></div>
+<div id="focusScreen" hidden><div class="fsInner"><p class="fsPhase" id="fsPhase"></p><div class="fsClock" id="fsClock"></div><div class="fsBar"><i id="fsBar"></i></div><p class="fsAim" id="fsAim"></p><p class="fsHint">Tap anywhere to come back</p></div>
+  <div class="fsCheck" id="fsCheck" hidden><span class="fsCheckIcon">🌱</span><h2>Still focusing?</h2><p id="fsCheckText"></p><button class="btn primary big" id="fsYes" type="button">I’m here</button></div></div>
 <div id="breathe" hidden><div class="brCircle" data-s="out"></div><p id="brText">Breathe in</p><button class="btn small" id="brClose" type="button">I’m done</button></div>
 <div id="coach" hidden><div class="coachCard"><span class="coachStep" id="coachStep"></span><p id="coachText"></p><div class="row"><button class="btn small" id="coachSkip">Skip tutorial</button><button class="btn small primary" id="coachNext">Next</button></div></div></div>
 <dialog id="dlg"><form method="dialog" class="dlgInner"><div id="dlgBody"></div></form></dialog>

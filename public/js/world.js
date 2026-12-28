@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LANDMARKS } from './room.js';
+import { NEW_THEMES, NEW_PALETTES, decorateNew, buildPlantNew, buildLandmarkNew, LANDMARK_LABELS } from './themes.js';
+export const landmarkLabel = (theme, l) => LANDMARK_LABELS[theme]?.[l.id] || l.label;
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -12,6 +14,7 @@ export const THEME_INFO = {
   meadow: { label: 'Blossom Meadow', sky: ['#ffd7b0', '#f7a8a0', '#8fb8de'], ground: '#9cc57a', dirt: '#b98b5e', rock: '#9b8a7a', fog: '#f6c6b0', sun: '#fff1d6', hemi: ['#ffe9d0', '#7a9a6a'], particle: 'fireflies', night: false },
   frost: { label: 'Frost Hollow', sky: ['#2b3560', '#4a3f74', '#0f1430'], ground: '#eef3f7', dirt: '#9aa7b5', rock: '#7d8796', fog: '#3a3d68', sun: '#c8d6ff', hemi: ['#b9c6ff', '#4d4a6e'], particle: 'snow', night: true },
   dunes: { label: 'Dune Moon', sky: ['#f4b98a', '#d9776a', '#5b4a8a'], ground: '#e2a66f', dirt: '#b9774d', rock: '#a8644a', fog: '#e9a985', sun: '#ffe2c0', hemi: ['#ffd9b8', '#8a4f45'], particle: 'dust', night: false },
+  ...NEW_THEMES,
   tide: { label: 'Tide Atoll', sky: ['#bff0ea', '#7fd1d8', '#3f86c6'], ground: '#f1dfb0', dirt: '#cbb27c', rock: '#a9a39a', fog: '#a6e1e0', sun: '#fffbea', hemi: ['#e8fffb', '#5d9fa0'], particle: 'bubbles', night: false },
 };
 
@@ -338,8 +341,12 @@ function buildCan() {
 }
 
 // ---------------------------------------------------------------- plants
-function buildPlant(p) {
+function buildPlant(p, theme) {
   const g = new THREE.Group();
+  if (NEW_THEMES[theme]) {
+    const add = (geo, m, x, y, z, s = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.setScalar(s); o.castShadow = true; g.add(o); return o; };
+    add.group = g; buildPlantNew(theme, p, add); return g;
+  }
   const stemM = M('#5f9a45');
   const petal = M(shade(p.color || '#f2a65a', 0.05));
   const add = (geo, m, x, y, z, s = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.setScalar(s); o.castShadow = true; g.add(o); return o; };
@@ -383,8 +390,9 @@ function buildPlant(p) {
 }
 
 // ------------------------------------------------------------- landmarks
-function buildLandmark(id, th) {
+function buildLandmark(id, th, theme) {
   const g = new THREE.Group();
+  if (NEW_THEMES[theme] && buildLandmarkNew(theme, id, g, o => (o.userData.ticks ||= []))) return g;
   const wood = M('#9a6a45'), dark = M('#6b4a32');
   const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
   if (id === 'bench') {
@@ -516,10 +524,11 @@ export class World {
       fragmentShader: 'uniform vec3 a; uniform vec3 b; uniform vec3 c; varying vec3 vp; void main(){ float h = vp.y; vec3 col = h < 0.05 ? mix(a, b, smoothstep(-0.4, 0.05, h)) : mix(b, c, smoothstep(0.05, 0.7, h)); gl_FragColor = vec4(col, 1.0); }',
     });
     this.themeGroup.add(new THREE.Mesh(skyGeo, skyMat));
-    this.scene.fog = new THREE.Fog(th.fog, 38, 140);
+    this.scene.fog = new THREE.Fog(th.fog, th.fogNear || 38, th.fogFar || 140);
+    this.ticks = [];
     this.hemi.color.set(th.hemi[0]); this.hemi.groundColor.set(th.hemi[1]);
-    this.sun.color.set(th.sun); this.sun.intensity = th.night ? 1.1 : 2.2;
-    this.hemi.intensity = th.night ? 0.8 : 1.1;
+    this.sun.color.set(th.sun); this.sun.intensity = th.sunI ?? (th.night ? 1.1 : 2.2);
+    this.hemi.intensity = th.hemiI ?? (th.night ? 0.8 : 1.1);
     // the island
     const top = new THREE.CylinderGeometry(10.5, 9.6, 1.1, 56, 2);
     const pos = top.attributes.position;
@@ -534,7 +543,7 @@ export class World {
     cliff.rotation.x = Math.PI; cliff.position.y = -4.6; this.themeGroup.add(cliff);
     const dirtBand = new THREE.Mesh(new THREE.CylinderGeometry(10.62, 10.0, 0.5, 56), M(th.dirt)); dirtBand.position.y = -0.85; this.themeGroup.add(dirtBand);
     // path ring around the centre
-    const path = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.5, 40), M(shade(th.dirt, 0.08)));
+    const path = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.5, 40), M(th.path || shade(th.dirt, 0.08)));
     path.rotation.x = -Math.PI / 2; path.position.y = 0.012; path.receiveShadow = true; this.themeGroup.add(path);
     this.decorate(name, th);
     this.particles(th);
@@ -568,6 +577,7 @@ export class World {
       sea.rotation.x = -Math.PI / 2; sea.position.y = -0.7; this.sea = sea; G.add(sea);
       ring(14, 3, 9.5, () => { const s = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.16, 6), M('#ffd7c9')); s.rotation.x = Math.PI / 2; s.position.y = 0.05; return s; });
     }
+    if (NEW_THEMES[name]) decorateNew(name, th, G, ring, this.ticks, (g, op) => this.addStars(g, op));
     if (name !== 'tide') this.sea = null;
     if (name !== 'frost') this.aurora = null;
   }
@@ -580,12 +590,14 @@ export class World {
   }
 
   particles(th) {
-    const n = th.particle === 'snow' ? 500 : 140;
+    const n = th.particle === 'snow' || th.particle === 'rain' ? 500 : th.particle === 'embers' ? 220 : 140;
     const arr = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) arr.set([rand(-14, 14), rand(0, 12), rand(-14, 14)], i * 3);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const color = { fireflies: '#fff2a8', snow: '#ffffff', dust: '#ffe0c0', bubbles: '#ffffff' }[th.particle];
-    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size: th.particle === 'snow' ? 0.12 : 0.16, transparent: true, opacity: 0.85, depthWrite: false, blending: th.particle === 'fireflies' ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    const color = { fireflies: '#fff2a8', snow: '#ffffff', dust: '#ffe0c0', bubbles: '#ffffff', rain: '#9fb6ff', rise: '#dffaff', sparkle: '#e4d2ff', embers: '#ff8a3c' }[th.particle];
+    const size = { snow: 0.12, rain: 0.07, rise: 0.13, sparkle: 0.14, embers: 0.13 }[th.particle] || 0.16;
+    const add = ['fireflies', 'sparkle', 'embers'].includes(th.particle);
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size, transparent: true, opacity: th.particle === 'rain' ? 0.55 : 0.85, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }));
     p.userData.kind = th.particle;
     this.themeGroup.add(p); this.particleSys = p;
   }
@@ -595,8 +607,8 @@ export class World {
     // glows brighter near the end, and bursts into full bloom when it's done.
     const g = new THREE.Group();
     // a mossy stone bed with a ring of lights that fills like a progress ring
-    const bed = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.5, 0.14, 48), M('#7fae5f')); bed.position.y = 0.07; bed.receiveShadow = true; g.add(bed);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.11, 10, 56), M('#d9cbb8')); rim.rotation.x = Math.PI / 2; rim.position.y = 0.14; rim.castShadow = true; g.add(rim);
+    const bed = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.5, 0.14, 48), mat('#7fae5f')); bed.position.y = 0.07; bed.receiveShadow = true; g.add(bed);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.11, 10, 56), mat('#d9cbb8')); this.rimMat = rim.material; rim.rotation.x = Math.PI / 2; rim.position.y = 0.14; rim.castShadow = true; g.add(rim);
     this.bedMat = bed.material;
     this.ringDots = [];
     const dotGeo = new THREE.SphereGeometry(0.045, 8, 6);
@@ -663,8 +675,11 @@ export class World {
       frost: { outer: '#dfeaff', inner: '#b9c8ff', glow: '#a9c4ff', core: '#fff6c9', petals: ['#e6efff', '#ffffff', '#c7d6ff', '#e9ddff'] },
       dunes: { outer: '#ffcf8a', inner: '#ff9e6b', glow: '#ffb35c', core: '#fff0a8', petals: ['#ffd59a', '#ffbf80', '#ff9e6b', '#fff0c8'] },
       tide: { outer: '#ffc3b4', inner: '#ff8f86', glow: '#ff9f8f', core: '#fff1a8', petals: ['#ffc3b4', '#bff0ea', '#ffd9cf', '#ffffff'] },
+      ...NEW_PALETTES,
     }[theme] || null;
     if (!P || !this.petals) return;
+    const th = THEME_INFO[theme];
+    this.bedMat?.color.set(th.bed || '#7fae5f'); this.rimMat?.color.set(th.rim || '#d9cbb8');
     this.palette = P;
     for (const p of this.petals) { p.mat.color.set(p.layer ? P.inner : P.outer); p.mat.emissive.set(P.glow); }
     this.halo.material.color.set(P.glow); this.bloomLight.color.set(P.glow);
@@ -719,7 +734,7 @@ export class World {
       let obj = this.plants.get(p.id);
       if (!obj || force) {
         if (obj) this.plantGroup.remove(obj);
-        obj = buildPlant(p);
+        obj = buildPlant(p, this.themeName);
         obj.position.set(p.x, 0, p.z);
         obj.rotation.y = (p.x * 13 + p.z * 7) % TAU;
         obj.userData = { g: p.g, shown: force || !this.plants.size ? p.g : 0.01, sway: Math.random() * TAU };
@@ -732,7 +747,7 @@ export class World {
     for (const L of LANDMARKS) {
       const on = (garden.totalMin || 0) >= L.at;
       if (on && !this.landmarks.has(L.id)) {
-        const o = buildLandmark(L.id, this.th);
+        const o = buildLandmark(L.id, this.th, this.themeName);
         const [x, z, ry] = LANDMARK_SPOTS[L.id];
         o.position.set(x, 0, z); o.rotation.y = ry; o.scale.setScalar(force ? 1 : 0.01);
         o.userData.grow = force ? 1 : 0.01;
@@ -918,6 +933,7 @@ export class World {
     for (const l of this.landmarks.values()) {
       if (l.userData.grow < 1) { l.userData.grow = Math.min(1, l.userData.grow + dt * 0.8); const k = l.userData.grow; l.scale.setScalar(k < 1 ? 1 - Math.pow(1 - k, 3) * Math.cos(k * 8) * 0.2 : 1); }
       if (l.userData.spin) l.userData.spin.rotation.z += dt * 0.8;
+      if (l.userData.ticks) for (const f of l.userData.ticks) f(t, dt);
     }
     // the bloom opens with focus progress, and bursts at the end
     const open = this.phase === 'focus' ? this.progress : this.phase === 'break' ? 1 : 0.04;
@@ -979,14 +995,19 @@ export class World {
         let x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
         if (k === 'snow') { y -= dt * (0.6 + (i % 5) * 0.12); x += Math.sin(t + i) * dt * 0.2; if (y < 0) y = 12; }
         else if (k === 'bubbles') { y += dt * 0.4; if (y > 10) y = 0; }
+        else if (k === 'rain') { y -= dt * (9 + (i % 4)); x += dt * 0.8; if (y < 0) { y = 12; x = rand(-14, 14); } }
+        else if (k === 'rise') { y += dt * (0.6 + (i % 5) * 0.15); x += Math.sin(t * 2 + i) * dt * 0.15; if (y > 12) { y = 0; x = rand(-12, 12); z = rand(-12, 12); } }
+        else if (k === 'embers') { y += dt * (0.8 + (i % 6) * 0.2); x += Math.sin(t * 1.3 + i) * dt * 0.5; z += Math.cos(t * 1.1 + i) * dt * 0.3; if (y > 11) { y = 0; x = rand(-13, 13); z = rand(-13, 13); } }
         else { x += Math.sin(t * 0.5 + i) * dt * 0.25; y += Math.cos(t * 0.7 + i * 1.3) * dt * 0.15; z += Math.cos(t * 0.4 + i) * dt * 0.25; if (y < 0.3) y = 0.3; if (y > 8) y = 7.5; }
         pa.setXYZ(i, x, y, z);
       }
       pa.needsUpdate = true;
-      if (k === 'fireflies') this.particleSys.material.opacity = 0.55 + Math.sin(t * 2) * 0.3;
+      if (k === 'fireflies' || k === 'sparkle') this.particleSys.material.opacity = 0.55 + Math.sin(t * 2) * 0.3;
+      if (k === 'embers') this.particleSys.material.opacity = 0.7 + Math.sin(t * 5) * 0.2;
     }
     if (this.sea) this.sea.rotation.z = Math.sin(t * 0.1) * 0.02, (this.sea.position.y = -0.7 + Math.sin(t * 0.8) * 0.06);
     if (this.aurora) this.aurora.material.uniforms.t.value = t;
+    for (const f of this.ticks || []) f(t, dt);
     // camera follow
     if (this.bloomCamT > 0) {
       this.bloomCamT -= dt;

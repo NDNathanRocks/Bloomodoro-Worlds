@@ -148,6 +148,7 @@ class LiveConnection extends Emitter {
   tutorialDone() { this.socket?.emit('tutorialDone'); }
   friend(action, id) { this.socket?.emit('friend:' + action, id); }
   async friends() { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friends:get', null, (err, v) => r(err ? { friends: [], requests: [] } : v))); }
+  async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return []; } }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
 
   // Phone and desktop alerts for when the app isn't open (Home Screen app on iPhone).

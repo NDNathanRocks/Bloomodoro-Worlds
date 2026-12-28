@@ -1,4 +1,4 @@
-import { World, THEME_INFO, AvatarPreview } from './world.js';
+import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, store } from './net.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
@@ -210,10 +210,7 @@ function showLobby(invited) {
   renderQuests();
   loadFriends();
   loadWorlds();
-  const rec = conn.mode === 'live' ? (conn.user.rooms || []).slice().reverse() : [];
-  const names = conn.user.roomNames || {};
-  $('recent').innerHTML = rec.length ? '<p class="fine" style="width:100%">Jump back in</p>' + rec.map(r => `<button class="btn small" data-r="${esc(r)}">${esc(names[r] || r)}</button>`).join('') : '';
-  $('recent').querySelectorAll('[data-r]').forEach(b => b.onclick = () => enterRoom(b.dataset.r));
+  loadMyWorlds();
   checkUnseen();
   maybeAskInstall();
 }
@@ -311,7 +308,7 @@ function renderTimer() {
   $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : 'Focusing together') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready when you are';
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min` : `Round ${state.round}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
-  $('hint').textContent = ph === 'focus' ? (strict ? `Strict mode: keep Bloomodoro open. ${Math.max(0, 15 - strictAwaySec)}s of grace left.` : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
+  $('hint').textContent = ph === 'focus' ? (strict ? (strictAwaySec > 30 ? 'Strict mode: this round won’t count for you. Stay with the next one.' : 'Strict mode: quick trips of up to 30 seconds are fine.') : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
     : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
   const isHost = state.hostId === me, official = !!state.official;
   const host = state.members.find(m => m.id === state.hostId);
@@ -334,6 +331,8 @@ function renderTimer() {
   gamify(ph, paused, left, len, progress);
   updateLock(ph, paused, left, len);
   $('breatheBtn').hidden = ph !== 'break';
+  $('fsBtn').hidden = ph !== 'focus';
+  renderFocusScreen();
   document.title = ph === 'idle' ? APP : `${fmt(left)} · ${ph === 'focus' ? 'Focus' : 'Break'}`;
   // gentle nearby interaction during breaks
   const near = ph !== 'focus' ? world.nearby() : null;
@@ -662,6 +661,8 @@ function wireRoomUI() {
   $('tagChip').onclick = openTags;
   $('strictChip').onclick = openStrict;
   $('breatheBtn').onclick = openBreathe;
+  $('fsBtn').onclick = e => { e.stopPropagation(); setTimeout(enterFocusScreen, 0); };
+  $('fsYes').onclick = () => { checkAt = 0; lastActive = Date.now(); $('fsCheck').hidden = true; exitFocusScreen(); toast('Nice. Keep going.', 'warm'); };
   $('brClose').onclick = () => { $('breathe').hidden = true; clearTimeout(breatheTimer); };
   renderModes();
   $('menuBtn').onclick = openMenu;
@@ -938,40 +939,95 @@ function openSound() {
 }
 
 // ------------------------------------------------------- strict mode, tags, breathing
-let strict = store.get('fg.strict') === 'on', myTag = store.get('fg.tag') || '', hiddenAt = 0, strictAwaySec = 0, wiltedAt = 0, wiltedSecs = 0;
+const FOCUS_LEVELS = [
+  ['gentle', '🌿', 'Gentle', 'No checks. Come and go as you like.'],
+  ['steady', '🌙', 'Steady', 'The screen stays on and fades into a calm focus screen. After 30 minutes with no taps, I check in, and pause if you’ve gone.'],
+  ['strict', '🔒', 'Strict', 'Everything in Steady, plus: quick trips out of the app are fine, but stay away more than 30 seconds at a time and your sprout wilts for that round.'],
+];
+let focusLevel = store.get('fg.focus') || (store.get('fg.strict') === 'on' ? 'strict' : 'gentle');
+let strict = focusLevel === 'strict', myTag = store.get('fg.tag') || '', hiddenAt = 0, strictAwaySec = 0, wiltedAt = 0, wiltedSecs = 0;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function renderModes() {
-  const t = TAGS.find(x => x.id === myTag);
+  const t = TAGS.find(x => x.id === myTag), L = FOCUS_LEVELS.find(x => x[0] === focusLevel);
   $('tagChip').innerHTML = t ? `<span>${t.icon}</span>${esc(t.label)}` : '<span>🏷️</span>Add a tag';
   $('tagChip').classList.toggle('on', !!t);
-  $('strictChip').innerHTML = `${ICONS.lock}${strict ? 'Strict on' : 'Strict mode'}`;
-  $('strictChip').classList.toggle('on', strict);
+  $('strictChip').innerHTML = `<span>${L[1]}</span>${L[2]} focus`;
+  $('strictChip').classList.toggle('on', focusLevel !== 'gentle');
 }
-function setStrict(on) {
-  strict = on; store.set('fg.strict', on ? 'on' : 'off');
-  if (state) conn.act({ type: 'strict', on });
-  if (on && !isIOS() && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-  if (on) requestWake();
+function setFocusLevel(lv) {
+  focusLevel = lv; strict = lv === 'strict'; store.set('fg.focus', lv);
+  if (state) conn.act({ type: 'strict', on: strict });
+  if (strict && !isIOS() && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  if (lv !== 'gentle') requestWake();
+  lastActive = Date.now();
   renderModes();
 }
+const setStrict = on => setFocusLevel(on ? 'strict' : 'gentle');
 function openStrict() {
-  dialog(`<h2>Strict mode</h2><p>Keep Bloomodoro open while you focus, face up next to you. The screen stays on.</p>
-    <ul class="rules"><li><b>15 seconds of grace</b> for a quick glance at something.</li><li><b>Leave for longer</b> (another app, or locking the phone) and your sprout wilts for that round: no plant and no XP. Friends keep going.</li><li><b>Five strict rounds</b> earn the Laurel crown.</li></ul>
-    ${isIOS() ? '<p class="fine">For a real lock on iPhone, turn on Guided Access in Settings › Accessibility, then triple-click the side button while Bloomodoro is open. It keeps you in this app until you triple-click again.</p>' : ''}
-    <div class="dlgFoot">${strict ? '<button class="btn" type="button" id="strictOff">Turn it off</button><button class="btn primary">Keep it on</button>' : '<button class="btn" value="no">Not now</button><button class="btn primary" type="button" id="strictOn">Turn on strict mode</button>'}</div>`, b => {
-    b.querySelector('#strictOn')?.addEventListener('click', () => { setStrict(true); dlg.close(); toast('Strict mode is on. Stay with it and your sprout grows.', 'warm'); });
-    b.querySelector('#strictOff')?.addEventListener('click', () => { setStrict(false); dlg.close(); toast('Strict mode is off.'); });
+  let pickLv = focusLevel;
+  const body = () => `<h2>How focused?</h2><p>Pick how much Bloomodoro holds you to it. You can change this any time.</p>
+    <div class="levels">${FOCUS_LEVELS.map(([k, i, l, d]) => `<button type="button" class="lvCard" data-lv="${k}" aria-pressed="${k === pickLv}"><span class="lvIcon">${i}</span><b>${l}</b><small>${d}</small></button>`).join('')}</div>
+    ${pickLv === 'strict' ? `<p class="fine">Five strict rounds earn the Laurel crown.${isIOS() ? ' For a real lock on iPhone, turn on Guided Access in Settings › Accessibility, then triple-click the side button while Bloomodoro is open.' : ''}</p>` : ''}
+    <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="lvSave">Use ${FOCUS_LEVELS.find(x => x[0] === pickLv)[2]}</button></div>`;
+  dialog(body(), function wire(b) {
+    b.querySelectorAll('[data-lv]').forEach(x => x.onclick = () => { pickLv = x.dataset.lv; $('dlgBody').innerHTML = body(); wire($('dlgBody')); });
+    b.querySelector('#lvSave').onclick = () => {
+      setFocusLevel(pickLv); dlg.close();
+      toast(pickLv === 'gentle' ? 'Gentle focus. No checks.' : pickLv === 'steady' ? 'Steady focus. The screen stays on and fades into a focus screen.' : 'Strict focus. Stay with it and your sprout grows.', 'warm');
+    };
   });
 }
+
+// --------------------------------------- focus screen and the 30-minute check-in
+const IDLE_LIMIT = +(store.get('fg.idleMs') || 30 * 60000), FS_AFTER = +(store.get('fg.fsMs') || 20000), CHECK_WAIT = 120000;
+let lastActive = Date.now(), checkAt = 0, markedAway = false;
+function enterFocusScreen() {
+  if (!state || state.phase !== 'focus') return;
+  closeSheet(); $('focusScreen').hidden = false; document.body.classList.add('fsOn'); renderFocusScreen(); requestWake();
+}
+function exitFocusScreen() { $('focusScreen').hidden = true; $('fsCheck').hidden = true; document.body.classList.remove('fsOn'); }
+function renderFocusScreen() {
+  if ($('focusScreen').hidden || !state) return;
+  const { left, len } = timeLeft();
+  $('fsClock').textContent = fmt(left);
+  $('fsBar').style.width = ((1 - left / len) * 100).toFixed(1) + '%';
+  const mine = state.members.find(m => m.id === me), n = state.members.filter(m => m.online && m.status === 'focusing').length;
+  $('fsAim').textContent = mine?.intent ? `🎯 ${mine.intent}` : '';
+  $('fsPhase').textContent = state.pausedLeft ? 'Paused' : n > 1 ? `Focusing with ${n - 1} other${n > 2 ? 's' : ''}` : 'Focusing';
+}
+function startCheck() {
+  checkAt = Date.now();
+  enterFocusScreen(); $('fsCheck').hidden = false;
+  $('fsCheckText').textContent = `No taps for ${Math.round(IDLE_LIMIT / 60000)} minutes. Tap below within 2 minutes to keep this round going.`;
+  sound.nudge(); navigator.vibrate?.([80, 60, 80]); notify('Still focusing?', 'Tap to keep your round going.');
+}
+function autoPause() {
+  checkAt = 0; lastActive = Date.now(); exitFocusScreen();
+  const others = state.members.filter(m => m.online && m.id !== me).length;
+  if (state.hostId === me && !others && !state.official) { conn.act({ type: 'pause' }); toast('I paused the round after 30 minutes with no activity. Resume when you’re back.', 'warm'); }
+  else { conn.act({ type: 'away', away: true }); markedAway = true; toast('You were marked away after 30 minutes with no activity, so this round won’t count for you.', 'warm'); }
+}
+for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, e => {
+  lastActive = Date.now();
+  if (markedAway && state) { markedAway = false; conn.act({ type: 'away', away: false }); }
+  if (!$('focusScreen').hidden && $('fsCheck').hidden && !e.target.closest?.('#fsCheck')) { exitFocusScreen(); e.stopPropagation(); e.preventDefault?.(); }
+}, { capture: true });
+setInterval(() => {
+  if (!state || state.phase !== 'focus' || state.pausedLeft || focusLevel === 'gentle') { if (!$('focusScreen').hidden && (!state || state.phase !== 'focus')) exitFocusScreen(); checkAt = 0; return; }
+  const idle = Date.now() - lastActive;
+  if (idle > FS_AFTER && $('focusScreen').hidden && !dlg.open && !sheetOpen && $('feed').hidden && $('boardPanel').hidden && !document.hidden && $('coach').hidden) enterFocusScreen();
+  if (idle > IDLE_LIMIT && !checkAt) startCheck();
+  if (checkAt && Date.now() - checkAt > CHECK_WAIT) autoPause();
+}, 2000);
 document.addEventListener('visibilitychange', () => {
   if (!state || state.phase !== 'focus' || !strict) return;
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (!hiddenAt) return;
   const secs = Math.round((Date.now() - hiddenAt) / 1000); hiddenAt = 0;
   if (secs < 2) return;
-  strictAwaySec += secs;
+  strictAwaySec = Math.max(strictAwaySec, secs);
   sound.nudge(); navigator.vibrate?.(120);
-  toast(strictAwaySec > 15 ? `You were away for ${strictAwaySec}s, so this round won’t count for you. Stay for the next one.` : `Welcome back. ${15 - strictAwaySec}s of grace left this round.`, 'warm');
+  toast(secs > 30 ? `You were away for ${secs}s, more than 30 seconds in one go, so this round won’t count for you. Stay for the next one.` : `Welcome back after ${secs}s. Quick trips of up to 30 seconds are fine.`, 'warm');
 });
 addEventListener('beforeunload', e => { if (strict && state?.phase === 'focus') { e.preventDefault(); e.returnValue = ''; } });
 
@@ -1098,6 +1154,21 @@ function renderFriends() {
   box.querySelectorAll('[data-join]').forEach(b => b.onclick = () => enterRoom(b.dataset.join));
 }
 
+// Your worlds: every garden you've planted or joined, to keep growing it.
+const GROWTH = [[0, 'Seedling'], [60, 'Sprouting'], [240, 'Blooming'], [720, 'Lush'], [1500, 'Ancient']];
+async function loadMyWorlds() {
+  const box = $('myWorldsBox'); if (!box) return;
+  const list = await conn.myWorlds();
+  if (!list.length) { box.innerHTML = ''; return; }
+  const stage = m => GROWTH.filter(([at]) => m >= at).pop()[1];
+  const next = m => { const n = LANDMARKS.find(l => l.at > m); return n ? `${n.at - m} min to the next landmark` : 'Every landmark grown'; };
+  box.innerHTML = `<h2>Your worlds</h2><div class="myWorlds">${list.slice(0, 12).map(w => `<button type="button" class="mw w-${esc(w.theme)}" data-r="${esc(w.id)}">
+      <span class="mwTop"><b>${esc(w.name)}</b>${w.online ? `<span class="mwLive">${w.online} here</span>` : ''}</span>
+      <span class="mwStage">${stage(w.totalMin)} · ${esc(THEME_INFO[w.theme]?.label || '')}</span>
+      <span class="mwStats">🌱 ${w.plants} plants · ${dur(w.totalMin)} grown</span>
+      <span class="mwNext">${esc(next(w.totalMin))}</span></button>`).join('')}</div>`;
+  box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.r); });
+}
 async function loadWorlds() {
   const box = $('worldsBox'); if (!box) return;
   const worlds = await conn.worlds();
@@ -1247,7 +1318,7 @@ function openMenu() {
       dlg.close();
     });
     b.querySelector('#mInstall')?.addEventListener('click', openInstall);
-    b.querySelector('#mUnlocks').onclick = () => dialog(`<h2>What the garden grows next</h2><p>Every person in a round counts toward these.</p><div class="menuList">${LANDMARKS.map(l => `<div class="btn" style="justify-content:space-between;cursor:default"><span>${esc(l.label)}</span><span style="color:${state.garden.totalMin >= l.at ? '#3fa58f' : '#7a6156'}">${state.garden.totalMin >= l.at ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</span></div>`).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`);
+    b.querySelector('#mUnlocks').onclick = () => dialog(`<h2>What the garden grows next</h2><p>Every person in a round counts toward these.</p><div class="menuList">${LANDMARKS.map(l => `<div class="btn" style="justify-content:space-between;cursor:default"><span>${esc(landmarkLabel(state.theme, l))}</span><span style="color:${state.garden.totalMin >= l.at ? '#3fa58f' : '#7a6156'}">${state.garden.totalMin >= l.at ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</span></div>`).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`);
   });
 }
 
