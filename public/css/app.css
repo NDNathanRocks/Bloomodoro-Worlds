@@ -841,6 +841,8 @@ body.arcOn .bottom, body.arcOn header.top { pointer-events: none; }
   #phaseChip { font-size: 10px; padding: 3px 8px; }
   .sCtl b { font-size: 19px; }
   .sBtn { width: 32px; height: 32px; }
+  .top .lvBtn, .top .link-dot { display: none; }
+  .top .roomInfo { min-width: 0; flex: 1; }
 }
 
 /* room menu: grouped rows */
@@ -858,5 +860,25 @@ body.arcOn .bottom, body.arcOn header.top { pointer-events: none; }
 .mGo { color: var(--soft); font-size: 20px; }
 .mRow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .seg.bodies { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-dialog:focus, dialog:focus-visible { outline: none; }
+dialog:focus, dialog:focus-visible, .dlgInner:focus, .dlgInner:focus-visible { outline: none; }
 #loading .btn { margin-top: 14px; }
+/* simple view (no 3D) colours for every world */
+body.flat[data-world=neon] #stage { background: linear-gradient(180deg, #3a1450, #1b1245 54%, #2f2b4d 55%, #1f1c36); }
+body.flat[data-world=reef] #stage { background: linear-gradient(180deg, #0a5d78, #0a4a6e 54%, #c9b384 55%, #a88f62); }
+body.flat[data-world=arcane] #stage { background: linear-gradient(180deg, #4a3370, #24183f 54%, #6a8a62 55%, #4d6a48); }
+body.flat[data-world=ember] #stage { background: linear-gradient(180deg, #6a1a0c, #2b0a0a 54%, #2e2422 55%, #1e1716); }
+body.flat[data-world=beat] #stage { background: linear-gradient(180deg, #ff9a8a, #8a3a8e 54%, #4a4a5c 55%, #33334a); }
+body.flat[data-world=gym] #stage { background: linear-gradient(180deg, #ffe3b3, #ffb36b 54%, #3d4a52 55%, #2e383f); }
+body.flat[data-world=dragon] #stage { background: linear-gradient(180deg, #ffd29a, #e98a6e 54%, #7a9466 55%, #5f7a52); }
+body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a, #ff6f91 54%, #43434f 55%, #2a2a33); }
+/* small phones (iPhone SE and narrower) */
+@media (max-width: 360px) {
+  .row.wrap .btn { flex: 1 1 auto; padding-left: 10px; padding-right: 10px; font-size: 14px; white-space: nowrap; }
+  .preset { grid-template-columns: 1fr; padding: 10px; }
+  .preset .pIc { grid-row: auto; width: 30px; height: 30px; font-size: 18px; margin-bottom: 4px; }
+  .sCtl b { font-size: 19px; }
+  .sCtl b small { display: none; }
+  .sBtn { width: 32px; height: 32px; }
+  .top .lvBtn, .top .link-dot { display: none; }
+  .top .roomInfo { min-width: 0; flex: 1; }
+}
