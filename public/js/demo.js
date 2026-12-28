@@ -2,6 +2,7 @@
 // can be tried without any backend. Same room rules as the real server.
 import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL } from './progression.js';
+import { grantDrop, owned } from './loot.js';
 import { moderate } from './moderation.js';
 
 const FRIENDS = [
@@ -80,7 +81,9 @@ export class DemoConnection {
       else if (type === 'focusDone' && data.members.includes(this.user.id)) {
         // the preview counts rounds 10x so you can see levels move
         const res = creditRound(this.user.stats, { minutes: data.minutes * 10, groupSize: data.groupSize, day: dayKey(), localHour: new Date().getHours(), strict: (data.strict || []).includes(this.user.id), tag: data.tags?.[this.user.id] || '', uid: this.user.id });
-        const m = r.members.get(this.user.id); if (m) { m.level = res.toLevel; m.badges = this.user.stats.badges; }
+        const drop = grantDrop(this.user.stats, { minutes: data.minutes * 10, groupSize: data.groupSize, strict: (data.strict || []).includes(this.user.id), theme: r.theme });
+        if (drop) { res.drop = drop; res.toLevel = levelFromXp(this.user.stats.xp); }
+        const m = r.members.get(this.user.id); if (m) { m.level = res.toLevel; m.badges = this.user.stats.badges; m.owned = owned(this.user.stats); }
         this.saveUser();
         this.fire('stats', this.user.stats);
         this.fire('progress', res);
@@ -91,7 +94,7 @@ export class DemoConnection {
     if (profile?.avatar) this.user.avatar = profile.avatar;
     this.saveUser();
     this.user.stats = { ...emptyStats(), ...this.user.stats };
-    r.join({ id: this.user.id, name: this.user.name, avatar: this.user.avatar, todayMin: this.user.stats.days[dayKey()] || 0, level: levelFromXp(this.user.stats.xp), badges: this.user.stats.badges });
+    r.join({ id: this.user.id, name: this.user.name, avatar: this.user.avatar, todayMin: this.user.stats.days[dayKey()] || 0, level: levelFromXp(this.user.stats.xp), badges: this.user.stats.badges, owned: owned(this.user.stats) });
     this.fire('state', r.snapshot());
     this.fire('stats', this.user.stats);
     this.fire('link', 'online');

@@ -5,6 +5,7 @@ import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
 import { GAMES, startGame } from './arcade.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
+import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rarityOdds, luckFor, dropChance, owned } from './loot.js';
 import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, xpForLevel, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, TAGS, questState, QUEST_XP, QUEST_BONUS } from './progression.js';
 
 const APP = 'Bloomodoro Worlds';
@@ -559,6 +560,7 @@ function handleFx(fx) {
       addFeed(fx); sound.nudge();
       if (fx.from !== me) { toast(`${fx.name} paused the timer for everyone`, 'warm'); navigator.vibrate?.(80); notify('Timer paused', fx.text); }
       break;
+    case 'drop': { if (fx.from === me || isMuted(fx.from)) break; const it = LOOT_BY_ID[fx.item]; if (!it) break; world.float(fx.from, '✨'); toast(`${fx.name} found a ${RARITY[fx.rarity].label} ${it.label}!`, 'warm'); break; }
     case 'resumed': addFeed(fx); if (fx.from !== me) { toast(`${fx.name} resumed the timer`); sound.start_(); } break;
     case 'denied': if (fx.to === me) toast(fx.text); break;
     case 'gscore': if (gameView && fx.gid === gameView.gid) { gameView.live[fx.from] = fx.score; renderArcBoard(); } break;
@@ -648,6 +650,7 @@ function onProgress(p) {
   // let the round's full bloom and summary play first
   const wait = lastRoundDoneAt + 5800 - Date.now();
   if (wait > 0) return setTimeout(() => onProgress(p), wait);
+  if (p.drop && !p.dropShown) { p.dropShown = true; return showDrop(p.drop, () => onProgress(p)); }
   renderLevel();
   if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
   if (p.quests?.fresh?.length) {
@@ -1131,6 +1134,51 @@ const ITEM_ICON = {
   extra: { none: '○', glasses: '👓', backpack: '🎒', flowerpin: '🌼', scarf: '🧣', cape: '🦸', headphones: '🎧' },
   pet: { none: '○', chick: '🐤', cat: '🐈', bunny: '🐇', fox: '🦊', sprite: '✨', owl: '🦉', turtle: '🐢', dragon: '🐉' },
 };
+
+// ---- collectibles ----
+const LOOT_SYMBOL = { stars: '🌟', sparks: '✨', bubbles: '🫧', flames: '🔥', rings: '💫', rainbow: '🌈', orbs: '✨' };
+function lootIcon(item, hidden = false) {
+  const c = item.look.c, bg = c.length > 1 ? `conic-gradient(from 0deg, ${[...c, c[0]].join(',')})` : `radial-gradient(circle, #fff 0 18%, ${c[0]} 60%)`;
+  const sym = item.look.fx === 'emoji' ? item.look.e : LOOT_SYMBOL[item.look.fx] || (item.kind === 'aura' ? '😇' : '💨');
+  return `<span class="lootIc${hidden ? ' hid' : ''}${item.kind === 'trail' ? ' trail' : ''}" style="--bg:${bg}"><i>${hidden ? '?' : sym}</i></span>`;
+}
+function oddsHtml() {
+  const rows = [15, 25, 50, 90].map(m => { const o = rarityOdds(luckFor({ minutes: m })), ch = dropChance(m);
+    return `<tr><th>${m} min</th><td>${Math.round(ch * 100)}%</td>${RARITY_ORDER.slice(1).map(k => `<td>${(ch * o[k] * 100).toFixed(o[k] * ch < 0.1 ? 1 : 0)}%</td>`).join('')}</tr>`; }).join('');
+  return `<details class="odds"><summary>See the drop odds</summary>
+    <table><tr><th>Round</th><th>Any drop</th>${RARITY_ORDER.slice(1).map(k => `<th style="color:${RARITY[k].color}">${RARITY[k].label}</th>`).join('')}</tr>${rows}</table>
+    <p class="fine">Focusing with friends adds up to 30% luck, strict mode adds 20%. Every 12 drops without an Epic, the next one is Epic or better. Repeats turn into XP: ${RARITY_ORDER.map(k => `${RARITY[k].label} ${RARITY[k].dupXp}`).join(', ')}. Each world hides its own Epic and Legendary pieces, found only there.</p></details>`;
+}
+// A little capsule that shakes, glows in the rarity colour, then pops open.
+const dropQueue = [];
+function showDrop(drop, then) {
+  if (document.getElementById('dropFx')) return dropQueue.push([drop, then]);
+  const item = LOOT_BY_ID[drop.id]; if (!item) return then?.();
+  const r = RARITY[drop.rarity], tier = RARITY_ORDER.indexOf(drop.rarity);
+  const el = document.createElement('div'); el.id = 'dropFx'; el.className = 'dropFx'; el.style.setProperty('--rc', r.color);
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', `You found ${item.label}`);
+  el.innerHTML = `<div class="dfRays"></div><div class="dfCap t${tier}"><span></span></div>
+    <div class="dfCard"><div class="dfRar">${r.label}</div>${lootIcon(item)}<h2>${esc(item.label)}</h2>
+      <p>${item.kind === 'aura' ? 'Aura' : 'Trail'}${item.world ? ` · only found in ${esc(THEME_INFO[item.world]?.label || '')}` : ''}</p>
+      <div class="dfTag">${drop.dup ? `Repeat · +${drop.xp} XP` : 'New for your collection'}</div>
+      <div class="dfBtns">${drop.dup ? '' : '<button type="button" class="btn primary" id="dfWear">Wear it</button>'}<button type="button" class="btn${drop.dup ? ' primary' : ''}" id="dfOk">${drop.dup ? 'Nice' : 'Later'}</button></div></div>`;
+  document.body.appendChild(el);
+  const shakes = 2 + Math.min(3, tier);
+  navigator.vibrate?.(30);
+  for (let i = 0; i < shakes; i++) setTimeout(() => { sound.pop(); el.querySelector('.dfCap').style.setProperty('--glow', (i + 1) / shakes); }, 380 * i + 200);
+  setTimeout(() => {
+    el.classList.add('open'); sound.done(); navigator.vibrate?.(tier >= 3 ? [60, 40, 120] : 50);
+    if (tier >= 2) confetti(tier >= 3 ? 220 : 90);
+  }, 380 * shakes + 350);
+  const close = () => { el.classList.add('out'); setTimeout(() => { el.remove(); then?.(); const next = dropQueue.shift(); if (next) setTimeout(() => showDrop(...next), 400); }, 300); };
+  el.querySelector('#dfOk').onclick = close;
+  el.querySelector('#dfWear')?.addEventListener('click', () => {
+    profile.avatar = cleanAvatar({ ...profile.avatar, [item.kind]: item.id }, null, [], null); saveProfile();
+    if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: profile.name });
+    toast(`Wearing ${item.label}`, 'warm'); close();
+  });
+}
+
 const SHAPES = [['round', 'Round', '🫧'], ['tall', 'Tall', '🥚'], ['tiny', 'Tiny', '🫘'], ['chonky', 'Chonky', '🍙'], ['bear', 'Bear', '🐻'], ['kitty', 'Kitty', '🐱'], ['bunbun', 'Bunny', '🐰'], ['dino', 'Dino', '🦖'], ['dragon', 'Dragon', '🐲'], ['sprout', 'Sprout', '🌱']];
 const FACES = [['happy', 'Happy', '◡'], ['sleepy', 'Sleepy', '‿'], ['wink', 'Wink', ';)'], ['cat', 'Whiskers', 'ω']];
 let avTab = 'look';
@@ -1148,13 +1196,26 @@ function openAvatar(tab) {
       ${open ? (c.level > 1 || c.badge ? '<span class="tNew">Unlocked</span>' : '') : `<span class="tLock">${ICONS.lock}${esc(lockText(c))}</span>${pct ? `<span class="tProg"><i style="width:${pct}%"></i></span>` : ''}`}</button>`;
   };
   const count = kind => COSMETICS[kind].filter(c => c.id !== 'none' && isUnlocked(kind, c.id, lv, badges)).length;
-  const tabs = [['look', 'Look', ''], ['hat', 'Hats', count('hat')], ['extra', 'Extras', count('extra')], ['pet', 'Pets', count('pet')]];
+  const mine = owned(myStats), have = kind => LOOT.filter(x => x.kind === kind && mine.includes(x.id)).length;
+  const tabs = [['look', 'Look', ''], ['hat', 'Hats', count('hat')], ['extra', 'Extras', count('extra')], ['pet', 'Pets', count('pet')], ['aura', 'Auras', have('aura')], ['trail', 'Trails', have('trail')]];
+  const lootBody = kind => {
+    const list = LOOT.filter(x => x.kind === kind).sort((x, y) => RARITY_ORDER.indexOf(x.rarity) - RARITY_ORDER.indexOf(y.rarity) || (x.world ? 1 : 0) - (y.world ? 1 : 0));
+    const none = `<button type="button" class="tile${!a[kind] || a[kind] === 'none' ? ' on' : ''}" data-k="${kind}" data-v="none"><span class="tIcon">○</span><span class="tName">None</span></button>`;
+    const n = (myStats.loot?.items || {});
+    return `<p class="tabHint">${kind === 'aura' ? 'Auras glow around you.' : 'Trails follow your steps.'} They drop at random after focus rounds, and longer rounds find rarer ones. <b>${have(kind)} of ${list.length}</b> found.</p>
+      ${oddsHtml()}
+      <div class="tiles">${none}${list.map(x => { const got = mine.includes(x.id), on = a[kind] === x.id, r = RARITY[x.rarity];
+        return `<button type="button" class="tile loot${on ? ' on' : ''}${got ? '' : ' locked'}" style="--rc:${r.color}" data-k="${kind}" data-v="${x.id}" ${got ? '' : 'aria-disabled="true"'}>
+          ${lootIcon(x, !got)}<span class="tName">${got ? esc(x.label) : '???'}</span><span class="tRar">${r.label}${got && n[x.id] > 1 ? ` · ×${n[x.id]}` : ''}</span>
+          ${x.world ? `<span class="tWorld">Only in ${esc(THEME_INFO[x.world]?.label || x.world)}</span>` : ''}</button>`; }).join('')}</div>`;
+  };
   const body = () => avTab === 'look' ? `
       <label class="field">Name<input id="avName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
       <div class="field">Colour<div class="swatches">${COSMETICS.color.map(c => { const open = isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'aria-disabled="true"'} aria-label="${open ? 'Colour' : 'Unlocks at level ' + c.level}" title="${open ? '' : 'Level ' + c.level}"></button>`; }).join('')}</div></div>
       <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim colour"></button>`).join('')}</div></div>
       <div class="field">Body<div class="seg bodies">${SHAPES.map(([k, l, i]) => `<button type="button" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}"><span>${i}</span>${l}</button>`).join('')}</div></div>
       <div class="field">Face<div class="seg">${FACES.map(([k, l, i]) => `<button type="button" data-k="face" data-v="${k}" aria-pressed="${k === a.face}"><span>${i}</span>${l}</button>`).join('')}</div></div>`
+    : avTab === 'aura' || avTab === 'trail' ? lootBody(avTab)
     : `<p class="tabHint">${avTab === 'pet' ? 'Pets follow you around the garden and curl up while you focus.' : avTab === 'hat' ? 'Tap to try one on. Locked ones show how to earn them.' : 'Little extras for your character.'}</p><div class="tiles">${COSMETICS[avTab].map(c => tile(avTab, c)).join('')}</div>`;
   dialog(`<div class="avEditor">
     <div class="avTop"><div class="preview"><canvas id="pv"></canvas></div>
@@ -1166,7 +1227,7 @@ function openAvatar(tab) {
     const wire = () => {
       b.querySelector('#avName')?.addEventListener('input', e => (name = e.target.value));
       b.querySelectorAll('#avBody [data-k]').forEach(el => el.onclick = () => {
-        if (el.getAttribute('aria-disabled') === 'true') { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); return; }
+        if (el.getAttribute('aria-disabled') === 'true') { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); const it = LOOT_BY_ID[el.dataset.v]; if (it) toast(it.world ? `A ${RARITY[it.rarity].label} drop that only turns up after rounds in ${THEME_INFO[it.world]?.label}.` : `A ${RARITY[it.rarity].label} drop. Longer rounds make it likelier.`); return; }
         a[el.dataset.k] = el.dataset.v;
         b.querySelectorAll(`#avBody [data-k="${el.dataset.k}"]`).forEach(x => { x.setAttribute('aria-pressed', x === el); x.classList.toggle('on', x === el); });
         preview?.set(a); preview?.wave();
@@ -1187,7 +1248,7 @@ function openAvatar(tab) {
       b.querySelector('#avBody').innerHTML = body(); wire();
     };
     b.querySelector('#saveAv').onclick = () => {
-      profile.avatar = cleanAvatar(a, lv, badges); profile.name = name.trim().slice(0, 24) || profile.name; saveProfile();
+      profile.avatar = cleanAvatar(a, lv, badges, conn.user ? mine : null); profile.name = name.trim().slice(0, 24) || profile.name; saveProfile();
       if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: profile.name });
       else if (!$('lobby').hidden) showLobby();
       dlg.close(); toast('Looking good.');

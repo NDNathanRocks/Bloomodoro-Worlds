@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak } from './public/js/room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
+import { grantDrop, owned, LOOT_BY_ID } from './public/js/loot.js';
 import { openStore } from './store.js';
 import webpush from 'web-push';
 
@@ -445,9 +446,13 @@ async function creditFocus(room, { minutes, members, groupSize, strict = [], tag
     u.stats = { ...emptyStats(), ...u.stats };
     const lt = localTime(room.members.get(uid)?.tz);
     const r = creditRound(u.stats, { minutes, groupSize, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: strict.includes(uid), tag: tags[uid] || '', uid });
+    // a collectible may drop: rarer the longer the round
+    const drop = grantDrop(u.stats, { minutes, groupSize, strict: strict.includes(uid), theme: room.theme }, () => crypto.randomInt(0, 2 ** 32) / 2 ** 32);
+    if (drop) { r.drop = drop; r.toLevel = levelFromXp(u.stats.xp); }
     store.putUser(u);
     const m = room.members.get(uid);
-    if (m) { m.level = r.toLevel; m.badges = u.stats.badges; }
+    if (m) { m.level = r.toLevel; m.badges = u.stats.badges; m.owned = owned(u.stats); }
+    if (drop && !drop.dup && ['legendary', 'mythic'].includes(drop.rarity)) room.emit('fx', { kind: 'drop', from: uid, name: u.name, item: drop.id, rarity: drop.rarity, at: Date.now() });
     for (const s of socketsOf(room.id, uid)) { s.emit('stats', u.stats); s.emit('progress', r); }
     if (r.toLevel > r.fromLevel) room.emit('fx', { kind: 'levelup', from: uid, name: u.name, level: r.toLevel, at: Date.now() });
   }
@@ -561,13 +566,13 @@ io.on('connection', socket => {
     socket.join(r.id);
     if (opts.name) { const nm = moderate(String(opts.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
     const lv = level(user);
-    if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges);
+    if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges, owned(user.stats));
     if (!r.official) user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-24);
     user.roomNames = { ...(user.roomNames || {}), [r.id]: r.name };
     user.roomAt = Object.fromEntries(Object.entries({ ...(user.roomAt || {}), [r.id]: Date.now() }).filter(([k]) => (user.rooms || []).includes(k) || k === r.id));
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
-    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '' });
+    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, owned: owned(user.stats), newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '' });
     if (!m) { socket.leave(r.id); room = null; return ack({ error: 'You can’t join this world.' }); }
     socket.data.kickedFrom = null;
     m.tz = +opts.tz || 0;
@@ -594,7 +599,7 @@ io.on('connection', socket => {
       if (why) return socket.emit('fx', { kind: 'denied', to: user.id, text: why, at: Date.now() });
     }
     if (msg.type === 'avatar') {
-      user.avatar = cleanAvatar(msg.avatar, level(user), user.stats.badges);
+      user.avatar = cleanAvatar(msg.avatar, level(user), user.stats.badges, owned(user.stats));
       if (msg.name) { const nm = moderate(String(msg.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
       store.putUser(user);
     }

@@ -556,7 +556,7 @@ body.flat #flatBloom { --open: 0.05; display: block; position: absolute; left: 5
 .avBar { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 .avBar .icon.round { width: 40px; height: 40px; }
 .avBar .icon svg { width: 18px; height: 18px; }
-.avTabs { flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: rgba(43, 36, 32, .06); border-radius: 999px; padding: 3px; }
+.avTabs { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: rgba(43, 36, 32, .06); border-radius: 999px; padding: 3px; }
 .avTabs button { border: 0; background: transparent; border-radius: 999px; padding: 7px 4px; font: 580 13px var(--sans); color: var(--ink-2); cursor: pointer; display: inline-flex; justify-content: center; align-items: center; gap: 4px; transition: background .2s, color .2s; }
 .avTabs button small { font-size: 10.5px; color: var(--soft); background: rgba(43, 36, 32, .07); border-radius: 999px; padding: 0 5px; }
 .avTabs button[aria-selected=true] { background: var(--white); color: var(--ink); box-shadow: var(--shadow-sm); }
@@ -921,3 +921,43 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 .mixRow { display: grid; grid-template-columns: 9.5em 1fr 3em; align-items: center; gap: 10px; margin: 6px 0; font-size: 14px; }
 .mixRow em { font-style: normal; font-size: 12.5px; color: var(--soft); text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 360px) { .mixRow { grid-template-columns: 7.5em 1fr 2.6em; font-size: 13px; } }
+
+/* collectibles */
+.lootIc { width: 44px; height: 44px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; box-shadow: 0 0 0 3px #fff, 0 0 14px var(--rc, #ccc); font-size: 22px; line-height: 1; }
+.lootIc.trail { border-radius: 14px; }
+.lootIc i { font-style: normal; filter: drop-shadow(0 1px 1px rgba(0,0,0,.2)); }
+.lootIc.hid { background: #ece6df; box-shadow: 0 0 0 3px #fff; color: #b2a79b; font-weight: 800; }
+.tile.loot { border-color: color-mix(in srgb, var(--rc) 45%, var(--line-2)); }
+.tile.loot.on { border-color: var(--rc); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rc) 40%, transparent); }
+.tile.loot.locked { opacity: .78; }
+.tRar { font-size: 11px; font-weight: 700; color: var(--rc); letter-spacing: .02em; }
+.tWorld { font-size: 10.5px; color: var(--ink-2, #7a6c60); line-height: 1.2; }
+.odds { margin: 0 0 10px; font-size: 13px; }
+.odds summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.odds table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 12px; text-align: center; }
+.odds th, .odds td { padding: 4px 2px; border-bottom: 1px solid var(--line-2); }
+.odds th:first-child { text-align: left; }
+.dropFx { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(28, 20, 30, .72); backdrop-filter: blur(6px); animation: rise .3s; }
+.dropFx.out { transition: opacity .3s; opacity: 0; }
+.dfRays { position: absolute; width: 640px; height: 640px; max-width: 160vw; max-height: 160vw; border-radius: 50%; background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rc) 45%, transparent) 0 10deg, transparent 10deg 24deg); mask: radial-gradient(circle, #000 20%, transparent 68%); -webkit-mask: radial-gradient(circle, #000 20%, transparent 68%); opacity: 0; transition: opacity .5s; animation: dfSpin 14s linear infinite; }
+.dropFx.open .dfRays { opacity: 1; }
+@keyframes dfSpin { to { transform: rotate(360deg); } }
+.dfCap { --glow: 0; position: absolute; width: 120px; height: 140px; border-radius: 50% 50% 46% 46% / 56% 56% 44% 44%; background: linear-gradient(#fff 0 48%, color-mix(in srgb, var(--rc) 70%, #fff) 48%); box-shadow: 0 0 calc(var(--glow) * 70px) calc(var(--glow) * 18px) var(--rc), inset 0 -10px 20px rgba(0,0,0,.12); animation: dfWobble .38s infinite; transition: box-shadow .3s; }
+.dfCap span { position: absolute; left: 50%; top: 42%; width: 26px; height: 26px; margin-left: -13px; border-radius: 50%; background: #fff; border: 4px solid color-mix(in srgb, var(--rc) 70%, #333); }
+@keyframes dfWobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-9deg); } 75% { transform: rotate(9deg); } }
+.dropFx.open .dfCap { animation: dfBurst .35s forwards; }
+@keyframes dfBurst { to { transform: scale(1.8); opacity: 0; } }
+.dfCard { position: relative; width: min(320px, 86vw); background: var(--white, #fff); border-radius: 26px; padding: 22px 20px 18px; text-align: center; display: grid; justify-items: center; gap: 6px; box-shadow: 0 0 0 3px var(--rc), 0 20px 60px rgba(0,0,0,.35); opacity: 0; transform: scale(.6); }
+.dropFx.open .dfCard { animation: dfCardIn .5s var(--spring, cubic-bezier(.3,1.5,.5,1)) .15s forwards; }
+@keyframes dfCardIn { to { opacity: 1; transform: none; } }
+.dfCard .lootIc { width: 84px; height: 84px; font-size: 42px; box-shadow: 0 0 0 4px #fff, 0 0 30px var(--rc); margin: 4px 0; }
+.dfCard h2 { margin: 2px 0 0; }
+.dfCard p { margin: 0; color: var(--ink-2, #7a6c60); font-size: 14px; }
+.dfRar { font-weight: 800; letter-spacing: .14em; text-transform: uppercase; font-size: 13px; color: #fff; background: var(--rc); padding: 4px 12px; border-radius: 99px; }
+.dfTag { font-weight: 700; font-size: 14px; color: var(--rc); margin-top: 4px; }
+.dfBtns { display: flex; gap: 8px; margin-top: 10px; }
+.avTabs { overflow-x: auto; scrollbar-width: none; }
+.avTabs::-webkit-scrollbar { display: none; }
+@media (max-width: 440px) { .avTabs button { font-size: 11.5px; padding: 7px 2px; flex-direction: column; gap: 0; } }
+.tile.loot.locked .lootIc.hid { background: color-mix(in srgb, var(--rc) 16%, #f3eee8); color: color-mix(in srgb, var(--rc) 70%, #8a7d70); }
+.tile.loot.locked .tRar { opacity: .85; }

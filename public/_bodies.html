@@ -5,13 +5,13 @@
 <script type="module">
 import { AvatarPreview } from './js/world.js';
 window.shot = async (shape, color, accent) => {};
-const shapes = ['bear', 'kitty', 'bunbun', 'dino', 'dragon'];
+const shapes = ['bear', 'kitty', 'bunbun', 'dino', 'dragon']; const AU = ['a_prism', 'a_sun', 'w_dragon_a', 'a_heart', 'w_neon_a']; const TR = ['t_rainbow', 't_comet', 't_petal', 'w_drive_t', 't_sparkle'];
 document.getElementById('stage').innerHTML = shapes.map(s => `<canvas id="c-${s}" style="position:absolute;top:0;left:${shapes.indexOf(s) * 240}px;width:240px;height:340px"></canvas><canvas id="d-${s}" style="position:absolute;top:350px;left:${shapes.indexOf(s) * 240}px;width:240px;height:340px"></canvas>`).join('');
 const cols = { bear: ['#b07a4f', '#5a3a28'], kitty: ['#f2a65a', '#6b4a3a'], bunbun: ['#f3efe8', '#c9a99a'], dino: ['#7bc47f', '#e88a3a'], dragon: ['#c38fe0', '#6a4ad0'] };
 for (const s of shapes) {
   for (const [pref, rot] of [['c', 0], ['d', 1]]) {
     const p = new AvatarPreview(document.getElementById(pref + '-' + s));
-    p.set({ shape: s, color: cols[s][0], accent: cols[s][1], hat: 'leaf', extra: 'none', pet: 'none', face: 'happy' });
+    p.set({ shape: s, color: cols[s][0], accent: cols[s][1], hat: 'leaf', extra: 'none', pet: 'none', face: 'happy', aura: AU[shapes.indexOf(s)], trail: TR[shapes.indexOf(s)] });
     window['p' + pref + s] = p; p._rot = rot;
   }
 }

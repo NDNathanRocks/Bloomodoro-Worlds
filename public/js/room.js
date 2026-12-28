@@ -3,6 +3,7 @@
 // absolute `endsAt` time, and every client counts down to that same moment.
 // That is what keeps a group in step even when a phone sleeps or a tab lags.
 
+import { LOOT_BY_ID } from './loot.js';
 import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
 import { GAMES, pickGame, MAX_SCORE, dropFour, fourWinner } from './arcade.js';
@@ -33,7 +34,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
 // Keeps only real options, and (when a level is given) only unlocked ones.
-export function cleanAvatar(a, level = null, badges = []) {
+export function cleanAvatar(a, level = null, badges = [], own = null) {
   if (!a || typeof a !== 'object') a = {};
   const hex = /^#[0-9a-f]{6}$/i;
   const ok = (kind, id) => COSMETICS[kind].some(c => c.id === id) && (level == null || isUnlocked(kind, id, level, badges));
@@ -45,6 +46,8 @@ export function cleanAvatar(a, level = null, badges = []) {
     pet: ok('pet', a.pet) ? a.pet : 'none',
     shape: ['round', 'tall', 'tiny', 'chonky', 'bear', 'kitty', 'bunbun', 'dino', 'dragon', 'sprout'].includes(a.shape) ? a.shape : 'round',
     face: ['happy', 'sleepy', 'wink', 'cat'].includes(a.face) ? a.face : 'happy',
+    aura: LOOT_BY_ID[a.aura]?.kind === 'aura' && (own == null || own.includes(a.aura)) ? a.aura : 'none',
+    trail: LOOT_BY_ID[a.trail]?.kind === 'trail' && (own == null || own.includes(a.trail)) ? a.trail : 'none',
   };
 }
 
@@ -191,7 +194,8 @@ export class RoomCore {
     m.name = clean(user.name, 24) || 'Friend';
     m.level = user.level || 1;
     m.badges = user.badges || [];
-    m.avatar = cleanAvatar(user.avatar, m.level, m.badges);
+    m.owned = Array.isArray(user.owned) ? user.owned : [];
+    m.avatar = cleanAvatar(user.avatar, m.level, m.badges, m.owned);
     m.online = true;
     m.leftAt = 0;
     m.newbie = !!user.newbie;
@@ -515,7 +519,7 @@ export class RoomCore {
         break;
       }
       case 'avatar':
-        m.avatar = cleanAvatar(msg.avatar, m.level, m.badges);
+        m.avatar = cleanAvatar(msg.avatar, m.level, m.badges, m.owned || []);
         if (msg.name && clean(msg.name, 24) !== m.name) { const n = this.speak(m, clean(msg.name, 24), 'name', t); if (n) m.name = n; }
         this.changed();
         break;

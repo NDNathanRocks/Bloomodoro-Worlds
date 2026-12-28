@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LANDMARKS } from './room.js';
+import { LOOT_BY_ID } from './loot.js';
 import { NEW_THEMES, NEW_PALETTES, decorateNew, buildPlantNew, buildLandmarkNew, LANDMARK_LABELS, buildKeepsake, GOLDEN } from './themes.js';
 export const landmarkLabel = (theme, l) => LANDMARK_LABELS[theme]?.[l.id] || l.label;
 
@@ -37,6 +38,54 @@ const BODY = new THREE.CapsuleGeometry(0.36, 0.42, 6, 14);
 const EYE = new THREE.SphereGeometry(0.055, 8, 6);
 const ARM = new THREE.SphereGeometry(0.12, 10, 8);
 const FOOT = new THREE.SphereGeometry(0.14, 10, 8);
+
+
+// ---- collectibles: auras that circle you and trails you leave behind ----
+const FX_TEX = {};
+function fxTexture(kind) {
+  if (FX_TEX[kind]) return FX_TEX[kind];
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  if (kind === 'dot') { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
+  else if (kind === 'star') { g.fillStyle = '#fff'; g.beginPath(); for (let i = 0; i < 8; i++) { const r = i % 2 ? 7 : 30, a = i * Math.PI / 4 - Math.PI / 2; g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); } g.closePath(); g.shadowColor = '#fff'; g.shadowBlur = 8; g.fill(); }
+  else if (kind === 'bubble') { g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 4; g.beginPath(); g.arc(32, 32, 24, 0, TAU); g.stroke(); g.fillStyle = 'rgba(255,255,255,.25)'; g.fill(); g.fillStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.arc(22, 22, 6, 0, TAU); g.fill(); }
+  else if (kind === 'flame') { const gr = g.createRadialGradient(32, 40, 2, 32, 36, 28); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.moveTo(32, 2); g.quadraticCurveTo(58, 36, 32, 62); g.quadraticCurveTo(6, 36, 32, 2); g.fill(); }
+  else { g.font = '48px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(kind, 32, 36); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return (FX_TEX[kind] = t);
+}
+const fxTexFor = look => look.fx === 'emoji' ? look.e : look.fx === 'stars' || look.fx === 'sparks' ? 'star' : look.fx === 'bubbles' ? 'bubble' : look.fx === 'flames' ? 'flame' : 'dot';
+const fxSprite = (look, i, size) => {
+  const emoji = look.fx === 'emoji';
+  const m = new THREE.SpriteMaterial({ map: fxTexture(fxTexFor(look)), color: emoji ? '#ffffff' : look.c[i % look.c.length], transparent: true, depthWrite: false, blending: look.fx === 'glow' ? THREE.AdditiveBlending : THREE.NormalBlending });
+  const sp = new THREE.Sprite(m); sp.scale.setScalar(size); return sp;
+};
+function buildAura(id, top) {
+  const item = LOOT_BY_ID[id]; if (!item) return null;
+  const look = item.look, g = new THREE.Group(), parts = [];
+  // a soft pool of light on the ground under you
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(0.85, 32), new THREE.MeshBasicMaterial({ map: fxTexture('dot'), color: look.c[0], transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+  pool.rotation.x = -Math.PI / 2; pool.position.y = 0.04; g.add(pool);
+  const halo = fxSprite({ ...look, fx: 'glow' }, 0, 2.2); halo.material.opacity = 0.28; halo.position.y = top * 0.55; g.add(halo);
+  if (look.fx === 'rings') for (let i = 0; i < 2; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.62 + i * 0.12, 0.02, 6, 48), new THREE.MeshBasicMaterial({ color: look.c[i % look.c.length], transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); r.position.y = top * (0.45 + i * 0.25); r.rotation.x = Math.PI / 2; g.add(r); parts.push({ o: r, ring: i }); }
+  else if (look.fx !== 'glow') {
+    const n = look.fx === 'emoji' ? 5 : look.fx === 'flames' ? 9 : 7;
+    for (let i = 0; i < n; i++) { const sp = fxSprite(look, i, look.fx === 'emoji' ? 0.26 : look.fx === 'flames' ? 0.32 : 0.2); g.add(sp); parts.push({ o: sp, a: i / n * TAU, h: 0.25 + (i % 3) * 0.3, ph: Math.random() * TAU }); }
+  }
+  const rainbow = look.fx === 'rainbow', flames = look.fx === 'flames';
+  g.userData.update = t => {
+    pool.material.opacity = 0.45 + Math.sin(t * 2) * 0.12; halo.material.opacity = 0.22 + Math.sin(t * 1.6) * 0.08;
+    if (rainbow) { pool.material.color.setHSL((t * 0.15) % 1, 0.9, 0.65); halo.material.color.setHSL((t * 0.15 + 0.3) % 1, 0.9, 0.7); }
+    for (const p of parts) {
+      if (p.ring != null) { p.o.rotation.z = t * (p.ring ? -0.9 : 0.7); p.o.rotation.x = Math.PI / 2 + Math.sin(t + p.ring) * 0.25; continue; }
+      const a = p.a + t * (flames ? 0.6 : 0.9);
+      const y = flames ? ((t * 0.5 + p.ph / TAU) % 1) : 0;
+      p.o.position.set(Math.cos(a) * 0.7, top * (flames ? 0.05 + y * 0.9 : p.h + 0.1) + Math.sin(t * 2 + p.ph) * 0.08, Math.sin(a) * 0.7);
+      if (flames) { p.o.material.opacity = Math.sin(y * Math.PI); p.o.scale.setScalar(0.34 * (1 - y * 0.5)); }
+      if (rainbow) p.o.material.color.setHSL((t * 0.2 + p.a / TAU) % 1, 0.95, 0.65);
+    }
+  };
+  return g;
+}
 
 class Avatar {
   constructor(id, cfg, world) {
@@ -160,9 +209,36 @@ class Avatar {
     if (this.pet) this.world.scene?.remove(this.pet);
     this.pet = cfg.pet && cfg.pet !== 'none' ? buildPet(cfg.pet) : null;
     if (this.pet) { this.pet.position.set(this.pos.x + 0.8, 0, this.pos.y); this.world.scene?.add(this.pet); this.petT = Math.random() * 10; }
+    if (this.aura) this.group.remove(this.aura);
+    this.aura = cfg.aura && cfg.aura !== 'none' ? buildAura(cfg.aura, head.position.y + 0.5) : null;
+    if (this.aura) this.group.add(this.aura);
+    this.trailLook = LOOT_BY_ID[cfg.trail]?.look || null; this.trailT = 0; this.trailN = 0;
   }
 
-  remove() { this.world.scene?.remove(this.group); if (this.pet) this.world.scene?.remove(this.pet); }
+  remove() { this.world.scene?.remove(this.group); if (this.pet) this.world.scene?.remove(this.pet); for (const p of this.trailBits || []) this.world.scene?.remove(p.o); this.trailBits = []; }
+
+  // drop a few sparkles behind you while you walk; fade and drift up
+  updateTrail(dt, t, moving) {
+    const bits = this.trailBits ||= [];
+    const look = this.trailLook, scene = this.world.scene;
+    if (look && scene && (moving || this.alwaysTrail)) {
+      this.trailT -= dt * (this.world.calm ? 0.5 : 1);
+      if (this.trailT <= 0 && bits.length < 26) {
+        this.trailT = look.fx === 'emoji' ? 0.16 : 0.07;
+        const sp = fxSprite(look, this.trailN++, look.fx === 'emoji' ? 0.24 : look.fx === 'rainbow' ? 0.3 : 0.2);
+        const idle = this.alwaysTrail && !moving, ang = idle ? rand(0, TAU) : this.heading + Math.PI, back = idle ? 0.55 : 0.25;
+        sp.position.set(this.group.position.x + Math.sin(ang) * back + rand(-0.12, 0.12), this.group.position.y + rand(0.08, 0.35), this.group.position.z + Math.cos(ang) * back + rand(-0.12, 0.12));
+        if (look.fx === 'rainbow') sp.material.color.setHSL((t * 0.4) % 1, 0.95, 0.62);
+        scene.add(sp); bits.push({ o: sp, life: 1.2, v: rand(0.15, 0.45), s: sp.scale.x, drift: idle ? [Math.sin(ang) * 0.35, Math.cos(ang) * 0.35] : [0, 0] });
+      }
+    }
+    for (let i = bits.length - 1; i >= 0; i--) {
+      const b = bits[i]; b.life -= dt;
+      if (b.life <= 0) { scene?.remove(b.o); b.o.material.dispose(); bits.splice(i, 1); continue; }
+      b.o.position.y += b.v * dt; b.o.position.x += b.drift[0] * dt; b.o.position.z += b.drift[1] * dt;
+      b.o.material.opacity = Math.min(1, b.life / 0.6); b.o.scale.setScalar(b.s * (0.6 + b.life / 3));
+    }
+  }
 
   updatePet(dt, t, phase) {
     const p = this.pet; if (!p) return;
@@ -193,6 +269,7 @@ class Avatar {
 
   update(dt, t, phase) {
     if (this.tail) this.tail.rotation.y = (this.tail.userData.y0 ?? 0) + Math.sin(t * 3.2) * 0.25;
+    if (this.aura) this.aura.userData.update(t);
     if (this.wings) for (const w of this.wings) w.rotation.y = w.userData.x * (0.2 + Math.sin(t * (this.target.distanceTo(this.pos) > 0.08 ? 14 : 4)) * 0.35);
     // auto-tending while the group focuses
     if (phase === 'focus' && this.world.plants.size && !this.manual) {
@@ -223,9 +300,10 @@ class Avatar {
     }
     // step around the big flower bed in the middle
     const rr = this.pos.length();
-    if (rr < 1.9) { if (rr < 0.01) this.pos.set(1.9, 0); else this.pos.multiplyScalar(1.9 / rr); }
+    if (rr < 1.9 && !this.alwaysTrail) { if (rr < 0.01) this.pos.set(1.9, 0); else this.pos.multiplyScalar(1.9 / rr); }
     this.group.position.set(this.pos.x, this.world.groundY(this.pos.x, this.pos.y), this.pos.y);
     this.group.rotation.y = this.heading;
+    this.updateTrail(dt, t, moving);
     const inner = this.inner;
     inner.position.set(0, 0, 0); inner.rotation.set(0, 0, 0); inner.scale.set(1, 1, 1);
     this.armL.rotation.set(0, 0, 0); this.armR.rotation.set(0, 0, 0);
@@ -1312,6 +1390,7 @@ export class AvatarPreview {
   set(cfg) {
     if (this.avatar) this.avatar.remove();
     this.avatar = new Avatar('preview', cfg, this.fake);
+    this.avatar.alwaysTrail = true;
     this.scene.add(this.avatar.group);
   }
   wave() { this.avatar?.play('cheer'); }
