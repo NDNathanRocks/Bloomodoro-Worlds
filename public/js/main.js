@@ -1028,6 +1028,8 @@ function dialog(html, onOpen) {
   preview?.dispose(); preview = null;
   $('dlgBody').innerHTML = html;
   if (!dlg.open) dlg.showModal();
+  // don't open on a ringed button; keyboard users still tab in from the top
+  if (document.activeElement?.tagName === 'BUTTON' && dlg.contains(document.activeElement)) { const f = dlg.querySelector('.dlgInner'); if (f) { f.tabIndex = -1; f.focus({ preventScroll: true }); } else document.activeElement.blur(); }
   onOpen?.($('dlgBody'));
 }
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
