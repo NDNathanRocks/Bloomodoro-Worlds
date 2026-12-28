@@ -1318,7 +1318,7 @@ function maybeShowNews() {
     store.set('fg.news', NEWS_ID);
     dialog(`<h2>New in Bloomodoro 🌸</h2>
       <ul class="news">
-        <li><span>🐉</span><div><b>Two new worlds</b>Dragon’s Roost and Turbo Bay, with their own break games.</div></li>
+        <li><span>🐉</span><div><b>Two new worlds</b>Dragon’s Roost and Turbo Bay, with dragon and race car break games.</div></li>
         <li><span>🦖</span><div><b>9 body types</b>Bear, kitty, bunbun, dino and more in Your character.</div></li>
         <li><span>👋</span><div><b>Ping a friend</b>Nudge someone who hasn’t been around in a while, from Friends.</div></li>
         <li><span>✨</span><div><b>Golden rounds</b>Every 4th round your bloom turns gold, and each world has its own keepsake.</div></li>
