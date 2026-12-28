@@ -1,0 +1,18 @@
+# Render setup for Bloomodoro Worlds (free plan).
+services:
+  - type: web
+    name: bloomodoro-worlds
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: NODE_VERSION
+        value: "22"

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Bloomodoro Worlds</title>
+<meta name="claude:search" content="Bloomodoro Worlds is a cozy shared pomodoro timer where friends focus together on a tiny 3D world. Each character, with an optional pet, tends a garden that grows with every focus round, and focusing earns levels, cosmetics and pets. Friends send reactions, emotes, thoughts, high fives, nudges and chat. It looks like a soft low-poly island game with four worlds and gentle ambient sounds.">
+<meta name="description" content="Tiny worlds that grow when you focus together.">
+<meta name="theme-color" content="#f7c9a9">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bloomodoro">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="scene" aria-label="Your shared garden world"></canvas>
+  <div id="overlay" aria-hidden="true"></div>
+</div>
+
+<div id="loading"><div class="seed"></div><p>Planting your garden…</p></div>
+
+<!-- Welcome -->
+<section id="welcome" class="screen" hidden>
+  <div class="card hero">
+    <div class="brand"><span class="logo"></span><h1>Bloomodoro <span>Worlds</span></h1></div>
+    <p class="lede" id="lede">Tiny worlds that grow when you focus together. Every round you finish plants something new.</p>
+    <div id="signin">
+      <div id="gbtn" hidden></div>
+      <div class="or" id="orline" hidden><span>or</span></div>
+      <form id="guestForm" class="row">
+        <input id="guestName" maxlength="24" placeholder="Your name" autocomplete="nickname" required>
+        <button class="btn primary" type="submit">Continue</button>
+      </form>
+      <p class="fine" id="demoNote" hidden>Preview: three pretend friends join you, rounds last 2 minutes and count 10x toward levels, so you can see things grow. Progress stays in this browser.</p>
+    </div>
+    <div id="lobby" hidden>
+      <p class="hello"><span id="helloLine"></span> <button class="link" id="signOut">Not you?</button></p>
+      <div id="lobbyLevel" class="lobbyLevel"></div>
+      <div class="row wrap"><button class="btn ghost" id="editAvatar1">Your character</button><button class="btn ghost" id="journey1">Your journey</button></div>
+      <h2>Start a world</h2>
+      <form id="createForm">
+        <input id="roomName" maxlength="40" placeholder="Name it, like Sunday study club">
+        <div class="worlds" id="worldPick"></div>
+        <button class="btn primary wide" type="submit">Plant a new world</button>
+      </form>
+      <h2>Join a friend</h2>
+      <form id="joinForm" class="row">
+        <input id="joinCode" placeholder="Paste an invite link or code" required>
+        <button class="btn" type="submit">Join</button>
+      </form>
+      <div id="recent"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Room -->
+<section id="room" hidden>
+  <header class="top">
+    <div class="pill roomInfo">
+      <button class="icon" id="leaveBtn" aria-label="Back to start"></button>
+      <div><b id="roomTitle"></b><small id="roomWorld"></small></div>
+      <button class="btn small accent" id="inviteBtn"></button>
+    </div>
+    <div class="pill tools">
+      <div class="faces" id="faces"></div>
+      <span class="link-dot" id="linkDot" title="Connected"></span>
+      <button class="icon" id="soundBtn" aria-label="Sounds"></button>
+      <button class="icon lvBtn" id="levelBtn" aria-label="Your level and journey"></button>
+      <button class="icon" id="menuBtn" aria-label="More"></button>
+    </div>
+  </header>
+
+  <aside id="feed" class="panel" hidden>
+    <div class="panelHead"><b>Garden chat</b><button class="icon" id="feedClose" aria-label="Close chat"></button></div>
+    <ol id="feedList"></ol>
+    <form id="chatForm" class="row"><input id="chatInput" maxlength="280" placeholder="Say something kind" autocomplete="off"><button class="btn primary" aria-label="Send">Send</button></form>
+  </aside>
+
+  <div class="bottom">
+    <div class="timer card" id="timerCard">
+      <div class="phase"><span id="phaseChip">Ready</span><span id="roundInfo"></span></div>
+      <div class="clock" id="clock">25:00</div>
+      <div class="bar"><i id="roundBar"></i></div>
+      <p class="hint" id="hint"></p>
+      <div class="intentRow" id="intentRow"><input id="intentIn" maxlength="60" placeholder="What are you focusing on? (optional)" autocomplete="off"></div>
+      <div class="controls">
+        <button class="btn primary big" id="mainBtn">Start focus</button>
+        <button class="icon round" id="skipBtn" aria-label="Skip"></button>
+        <button class="icon round" id="timerSettingsBtn" aria-label="Timer settings"></button>
+      </div>
+      <button class="goalChip" id="goalChip"><span class="goalTrack"><i id="goalFill"></i></span><span id="goalText"></span></button>
+    </div>
+    <div class="nearPill" id="nearPill" hidden></div>
+    <div class="dock card">
+      <div class="tray" id="tray" hidden></div>
+      <div class="dockRow">
+        <div class="emojis" id="emojiRow"></div>
+        <button class="icon round" id="moreBtn" aria-label="More reactions and emotes"></button>
+        <button class="btn small" id="chatBtn">Chat <span class="badge" id="chatBadge" hidden></span></button>
+      </div>
+    </div>
+  </div>
+  <div class="walkHint" id="walkHint">Tap the ground to walk around<span class="desk">, or use WASD</span></div>
+</section>
+
+<!-- Dialogs -->
+<dialog id="dlg"><form method="dialog" class="dlgInner"><div id="dlgBody"></div></form></dialog>
+<div id="toasts" aria-live="polite"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

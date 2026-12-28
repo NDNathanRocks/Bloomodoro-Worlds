@@ -1,0 +1,136 @@
+// In-page stand-in for the server, with three pretend friends, so the app
+// can be tried without any backend. Same room rules as the real server.
+import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
+import { levelFromXp } from './progression.js';
+
+const FRIENDS = [
+  { id: 'bot-juniper', name: 'Juniper', level: 7, badges: ['together'], avatar: { color: '#9fd3c7', accent: '#2f5d62', hat: 'flower', extra: 'scarf', pet: 'cat', shape: 'round', face: 'happy' } },
+  { id: 'bot-milo', name: 'Milo', level: 5, avatar: { color: '#f6c177', accent: '#7a4b2a', hat: 'beanie', extra: 'backpack', pet: 'chick', shape: 'tall', face: 'sleepy' } },
+  { id: 'bot-saffron', name: 'Saffron', level: 10, avatar: { color: '#e8a0bf', accent: '#6d3b55', hat: 'bunny', extra: 'glasses', pet: 'fox', shape: 'tiny', face: 'wink' } },
+];
+const INTENTS = ['finishing chapter 4', 'portfolio landing page', 'reading for class', 'inbox zero', 'sketching ideas'];
+const THOUGHTS = ['almost done with this chapter', 'tea refill after this one', 'this bug is mine', 'slow and steady', 'one more page', 'brain is warming up', 'writing the intro'];
+const CHATS = ['let’s gooo', 'focusing with you all is so nice', 'I’ll water the tulips', 'see you at the break!', 'brb grabbing tea', 'the garden looks so good'];
+const EMOJI = ['🌱', '✨', '🔥', '💪', '🍵', '🌸', '🙌', '💛'];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+
+export class DemoConnection {
+  constructor(Emitter, store) {
+    const em = new Emitter();
+    this.on = em.on.bind(em); this.fire = em.fire.bind(em);
+    this.store = store;
+    this.mode = 'demo';
+    this.config = { googleClientId: '', live: false };
+    this.user = null;
+    this.room = null;
+    this.timers = [];
+  }
+
+  serverNow() { return Date.now(); }
+
+  loadUser() {
+    try { return JSON.parse(this.store.get('fg.demoUser')); } catch { return null; }
+  }
+  saveUser() { this.store.set('fg.demoUser', JSON.stringify(this.user)); }
+
+  async restore() { this.user = this.loadUser(); return this.user; }
+  async signInGuest(name) {
+    this.user = this.loadUser() || { id: 'me-' + Math.random().toString(36).slice(2, 9), stats: emptyStats(), rooms: [] };
+    this.user.name = name || this.user.name || 'You';
+    this.saveUser();
+    return this.user;
+  }
+  async signInGoogle() { throw new Error('Google sign-in works once the app is online.'); }
+  signOut() { this.store.del('fg.demoUser'); this.user = null; }
+
+  async create(opts) { this.pendingOpts = opts; return 'demo' + Math.random().toString(36).slice(2, 6); }
+
+  async join(roomId, profile) {
+    this.stop();
+    let saved = null;
+    try { saved = JSON.parse(this.store.get('fg.demoRoom')); } catch {}
+    const r = new RoomCore({ id: roomId, name: this.pendingOpts?.name || 'Our cozy garden', theme: this.pendingOpts?.theme || saved?.theme || 'meadow', saved: saved && { ...saved, name: this.pendingOpts?.name || saved.name } });
+    // Short rounds in the demo so the garden visibly grows while you look.
+    if (!saved) r.settings = { ...r.settings, focusMin: 2, shortMin: 1, longMin: 2 };
+    if (!saved) seedGarden(r);
+    this.room = r;
+    r.on((type, data) => {
+      if (type === 'state') { this.fire('state', data); this.store.set('fg.demoRoom', JSON.stringify(r.save())); }
+      else if (type === 'fx') { this.fire('fx', data); this.botsReact(data); }
+      else if (type === 'move') this.fire('move', data);
+      else if (type === 'focusDone' && data.members.includes(this.user.id)) {
+        // the preview counts rounds 10x so you can see levels move
+        const res = creditRound(this.user.stats, { minutes: data.minutes * 10, groupSize: data.groupSize, day: dayKey(), localHour: new Date().getHours() });
+        const m = r.members.get(this.user.id); if (m) { m.level = res.toLevel; m.badges = this.user.stats.badges; }
+        this.saveUser();
+        this.fire('stats', this.user.stats);
+        this.fire('progress', res);
+        if (res.toLevel > res.fromLevel) r.emit('fx', { kind: 'levelup', from: this.user.id, name: this.user.name, level: res.toLevel, at: Date.now() });
+      }
+    });
+    if (profile?.name) this.user.name = profile.name;
+    if (profile?.avatar) this.user.avatar = profile.avatar;
+    this.saveUser();
+    this.user.stats = { ...emptyStats(), ...this.user.stats };
+    r.join({ id: this.user.id, name: this.user.name, avatar: this.user.avatar, todayMin: this.user.stats.days[dayKey()] || 0, level: levelFromXp(this.user.stats.xp), badges: this.user.stats.badges });
+    this.fire('state', r.snapshot());
+    this.fire('stats', this.user.stats);
+    this.fire('link', 'online');
+    this.timers.push(setInterval(() => r.tick(), 500));
+    FRIENDS.forEach((f, i) => this.timers.push(setTimeout(() => this.room === r && r.join(f), 1500 + i * 2200)));
+    this.timers.push(setInterval(() => this.botLife(), 4000));
+    return { state: r.snapshot(), stats: this.user.stats, me: this.user.id };
+  }
+
+  stop() { this.timers.forEach(t => { clearInterval(t); clearTimeout(t); }); this.timers = []; }
+  leave() { this.stop(); this.room = null; }
+
+  setGoal(min) { this.user.stats.goal = Math.round(min); this.saveUser(); this.fire('stats', this.user.stats); }
+  reflect(feel) { const f = this.user.stats.feel ||= { great: 0, okay: 0, meh: 0 }; f[feel] = (f[feel] || 0) + 1; this.saveUser(); }
+
+  act(msg) {
+    if (!this.room) return;
+    if (msg.type === 'avatar') { this.user.avatar = msg.avatar; if (msg.name) this.user.name = msg.name; this.saveUser(); }
+    this.room.act(this.user.id, msg);
+  }
+
+  bots() { return FRIENDS.filter(f => this.room?.members.has(f.id)); }
+
+  botLife() {
+    const r = this.room; if (!r) return;
+    for (const b of this.bots()) {
+      const roll = Math.random();
+      if (r.phase === 'idle' && !r.members.get(b.id)?.intent && roll < 0.2) r.act(b.id, { type: 'intent', text: pick(INTENTS) });
+      else if (r.phase !== 'focus' && roll < 0.35) r.act(b.id, { type: 'move', pos: [(Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12] });
+      else if (r.phase === 'focus' && roll < 0.06) r.act(b.id, { type: 'thought', text: pick(THOUGHTS) });
+      else if (roll < 0.09) r.act(b.id, { type: 'react', emoji: pick(EMOJI) });
+      else if (r.phase !== 'focus' && roll < 0.13) r.act(b.id, { type: 'emote', emote: pick(['wave', 'dance', 'cheer', 'water']) });
+      else if (r.phase === 'break' && roll < 0.16) r.act(b.id, { type: 'chat', text: pick(CHATS) });
+    }
+  }
+
+  // Friends answer you, so reactions and nudges feel alive in the demo.
+  botsReact(fx) {
+    const r = this.room; const me = this.user?.id;
+    if (!r || fx.from !== me) return;
+    const b = pick(this.bots()); if (!b) return;
+    const later = (fn, ms = 900 + Math.random() * 1500) => this.timers.push(setTimeout(() => this.room === r && fn(), ms));
+    if (fx.kind === 'react') later(() => r.act(b.id, { type: 'react', emoji: fx.emoji }));
+    if (fx.kind === 'emote') later(() => r.act(b.id, { type: 'emote', emote: fx.emote === 'hug' ? 'hug' : 'wave' }));
+    if (fx.kind === 'chat') later(() => r.act(b.id, { type: 'chat', text: pick(CHATS) }), 1800);
+    if (fx.kind === 'highfive') later(() => r.act(fx.to, { type: 'emote', emote: 'highfive' }), 300);
+    if (fx.kind === 'nudge') later(() => { r.act(fx.to, { type: 'chat', text: 'ok ok, back to it 🌱' }); r.act(fx.to, { type: 'nudge', to: me }); }, 2200);
+    if (fx.kind === 'cheerAll') for (const x of this.bots()) later(() => r.act(x.id, { type: 'emote', emote: 'cheer' }));
+  }
+}
+
+function seedGarden(r) {
+  r.garden.plants = [];
+  const kinds = ['tulip', 'sunflower', 'fern', 'mushroom', 'bush', 'lily', 'sapling'];
+  const colors = ['#9fd3c7', '#f6c177', '#e8a0bf', '#f2a65a'];
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.39996, rad = 2 + Math.sqrt(i / 14) * 5.6;
+    r.garden.plants.push({ id: 'seed' + i, kind: kinds[i % kinds.length], x: +(Math.cos(a) * rad).toFixed(2), z: +(Math.sin(a) * rad).toFixed(2), g: 0.3 + (i % 4) * 0.2, owner: 'bot', color: colors[i % 4], at: Date.now() });
+  }
+  r.garden.totalMin = 70; r.garden.sessions = 6;
+}
