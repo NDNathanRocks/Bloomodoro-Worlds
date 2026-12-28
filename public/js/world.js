@@ -1123,13 +1123,32 @@ export class World {
   }
 
   updateOverlay(dt) {
+    // Name tags: the nearest keeps its spot, and any tag that would sit on top of
+    // a nearer one slides up just enough to stay readable.
+    this._lf = (this._lf || 0) + 1;
+    const tags = [];
     for (const [id, el] of this.labels) {
       const a = this.avatars.get(id); if (!a) continue;
       const p = a.group.position.clone(); p.y += a.headY;
       const s = this.project(p);
-      el.style.transform = `translate(${s.x}px, ${s.y}px)`;
-      el.style.visibility = s.on ? 'visible' : 'hidden';
-      el.style.opacity = a.dim ? 0.45 : 1;
+      if (!el._w || this._lf % 30 === 0) { el._w = el.querySelector('.name')?.offsetWidth || 80; el._h = (el.querySelector('.name')?.offsetHeight || 22) + 3; }
+      tags.push({ el, a, s, d: this.camera.position.distanceToSquared(p) });
+    }
+    tags.sort((x, y) => x.d - y.d);
+    const placed = [];
+    for (const t of tags) {
+      let y = t.s.y;
+      for (let pass = 0; pass < 4; pass++) {
+        const hit = placed.find(q => Math.abs(q.x - t.s.x) < (q.w + t.el._w) / 2 - 4 && Math.abs(q.y - y) < Math.min(q.h, t.el._h));
+        if (!hit) break;
+        y = hit.y - Math.min(hit.h, t.el._h);
+      }
+      const want = y - t.s.y;
+      t.el._oy = t.el._oy == null ? want : t.el._oy + (want - t.el._oy) * Math.min(1, dt * 10);
+      if (t.s.on) placed.push({ x: t.s.x, y: t.s.y + t.el._oy, w: t.el._w, h: t.el._h });
+      t.el.style.transform = `translate(${t.s.x}px, ${(t.s.y + t.el._oy).toFixed(1)}px)`;
+      t.el.style.visibility = t.s.on ? 'visible' : 'hidden';
+      t.el.style.opacity = t.a.dim ? 0.45 : 1;
     }
     this.fx = this.fx.filter(f => {
       f.life += dt;
