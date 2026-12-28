@@ -255,7 +255,11 @@ function showLobby(invited) {
   };
   $('joinForm').onsubmit = e => {
     e.preventDefault();
-    const m = $('joinCode').value.trim().match(/(?:\/r\/|room=)?([A-Za-z0-9]{4,12})\/?$/);
+    const raw = $('joinCode').value.trim();
+    // a friend's add-me link works here too
+    const fr = raw.match(/[?&]friend=([^&#\s]+)/);
+    if (fr) { conn.friendCode(decodeURIComponent(fr[1])).then(r => { if (r?.ok) { toast(`You and ${r.name} are friends now 🌱`, 'warm'); confetti(80); loadFriends(); $('joinCode').value = ''; } else toast(r?.error || 'That friend link didn’t work.'); }); return; }
+    const m = raw.match(/(?:\/r\/|room=)?([A-Za-z0-9]{4,12})\/?$/);
     if (!m) return toast('That doesn’t look like an invite link.');
     sound.start();
     enterRoom(m[1].toLowerCase());
