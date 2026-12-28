@@ -260,6 +260,7 @@ async function enterRoom(id) {
     if (store.get('fg.sound') !== 'off') { sound.setOn(true); updateSoundBtn(); syncPocket(); }
     addFeed({ kind: 'system', text: conn.mode === 'demo' ? 'Preview garden: Juniper, Milo and Saffron are pretend friends, and rounds count 10x toward levels.' : 'Tip: share the invite link so friends can join you.' });
     renderLevel();
+    autoCalm();
   } catch (err) {
     toast(err.message);
     if (conn.mode === 'live') history.replaceState(null, '', location.pathname);
@@ -963,6 +964,17 @@ function openSettings(tab = 'profile') {
   const rerender = () => { $('dlgBody').innerHTML = html(); wire($('dlgBody')); };
   dialog(html(), wire);
 }
+// The first time someone opens a world, watch the frame rate for a few seconds.
+// If the phone struggles, switch on calmer visuals for them (once; Settings can undo it).
+function autoCalm() {
+  if (store.get('fg.calm') != null || store.get('fg.calmChecked') || !world.perfCheck) return;
+  world.perfCheck();
+  setTimeout(() => {
+    if (store.get('fg.calm') != null || document.hidden || !$('focusScreen').hidden) return;
+    store.set('fg.calmChecked', '1');
+    if (world.slow()) { store.set('fg.calm', 'on'); applyCalm(); toast('I switched on calmer visuals so everything runs smoothly. You can change this in Settings.', 'warm'); }
+  }, 12000);
+}
 function applyCalm() {
   const on = store.get('fg.calm') === 'on';
   document.body.classList.toggle('calm', on);
@@ -1212,9 +1224,9 @@ const IDLE_LIMIT = +(store.get('fg.idleMs') || 30 * 60000), FS_AFTER = +(store.g
 let lastActive = Date.now(), checkAt = 0, markedAway = false;
 function enterFocusScreen() {
   if (!state || state.phase !== 'focus') return;
-  closeSheet(); $('focusScreen').hidden = false; document.body.classList.add('fsOn'); renderFocusScreen(); requestWake();
+  closeSheet(); $('focusScreen').hidden = false; document.body.classList.add('fsOn'); world.setThrottle?.(true); renderFocusScreen(); requestWake();
 }
-function exitFocusScreen() { const was = !$('focusScreen').hidden; $('focusScreen').hidden = true; $('fsCheck').hidden = true; document.body.classList.remove('fsOn'); if (was) setTimeout(welcomeBack, 300); }
+function exitFocusScreen() { const was = !$('focusScreen').hidden; world.setThrottle?.(false); $('focusScreen').hidden = true; $('fsCheck').hidden = true; document.body.classList.remove('fsOn'); if (was) setTimeout(welcomeBack, 300); }
 function renderFocusScreen() {
   if ($('focusScreen').hidden || !state) return;
   const { left, len } = timeLeft();

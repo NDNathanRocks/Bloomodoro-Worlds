@@ -979,8 +979,15 @@ export class World {
   }
 
   // ------------------------------------------------------------- loop
+  // under the focus screen the world only needs a gentle 20 fps, which saves battery
+  setThrottle(on) { this.throttle = !!on; }
+  // sample frame times for a few seconds, to spot phones that struggle
+  perfCheck() { this._fs = []; }
+  slow() { const a = [...(this._fs || [])].sort((x, y) => x - y); return a.length >= 30 && a[a.length >> 1] > 1 / 26; }
   frame() {
+    if (this.throttle && (this._sk = ((this._sk || 0) + 1) % 3)) return;
     const dt = Math.min(0.05, this.clock.getDelta());
+    if (this._fs && this._fs.length < 300 && !this.throttle) this._fs.push(dt);
     const t = this.clock.elapsedTime;
     // keyboard walking
     const me = this.avatars.get(this.me);
