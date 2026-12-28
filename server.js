@@ -418,6 +418,15 @@ for (const o of OFFICIAL) {
 }
 
 setInterval(() => { for (const r of rooms.values()) r.tick(); }, 500);
+// Render's free plan puts the server to sleep after about 15 quiet minutes, which
+// would freeze a round while everyone's phone is locked. While a round is running,
+// knock on our own front door every 10 minutes so timers and alerts keep going.
+// Only during rounds, so the free plan's monthly hours aren't spent on an empty app.
+const SELF_URL = process.env.RENDER_EXTERNAL_URL;
+if (SELF_URL) setInterval(() => {
+  const busy = [...rooms.values()].some(r => (r.phase === 'focus' || r.phase === 'break') && [...r.members.values()].some(m => m.online || m.inRoundSince));
+  if (busy) fetch(SELF_URL.replace(/\/$/, '') + '/healthz').catch(() => {});
+}, 10 * 60000).unref();
 setInterval(() => { for (const [id, r] of rooms) if (r.members.size === 0 && !r.official) { store.putRoom(r.save()); rooms.delete(id); } }, 5 * 60000);
 
 // who is online, and where, so friends can find each other
