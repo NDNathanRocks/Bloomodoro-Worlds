@@ -40,20 +40,18 @@ function saveProfile() { store.set('fg.profile', JSON.stringify(profile)); }
 const myLevel = () => levelInfo(myStats.xp || 0);
 
 // ------------------------------------------------------------------ boot
-boot().catch(err => { console.error(err); $('loading').innerHTML = `<p>Something went wrong loading the garden. ${esc(err.message)}</p>`; });
 
 async function boot() {
   for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['moreBtn', 'more']]) $(id).innerHTML = ICONS[ic];
   $('inviteBtn').innerHTML = ICONS.invite.replace('<svg', '<svg width="18" height="18"') + '<span>Invite</span>';
-  world = new World($('scene'), $('overlay'), {
-    onGroundTap: (x, z, fromKeys) => {
-      if (!state) return;
-      if (!fromKeys) world.walkMe(x, z);
-      conn.act({ type: 'move', pos: [x, z] });
-      hideWalkHint();
-    },
-    onAvatarTap: id => state && openMember(id),
-  });
+  try { world = makeWorld(); }
+  catch (e) {
+    // No WebGL here (old device, or graphics turned off): keep everything else working.
+    console.warn('3D unavailable', e);
+    world = new FlatWorld();
+    document.body.classList.add('flat');
+    $('scene').remove();
+  }
   world.setTheme('meadow');
   world.setGarden({ plants: samplePlants(), totalMin: 130 }, true);
   conn = await createConnection();
@@ -64,9 +62,30 @@ async function boot() {
   await conn.restore();
   if (conn.user) { myStats = { ...emptyStats(), ...conn.user.stats }; if (!profile.name) { profile.name = conn.user.name; if (conn.user.avatar) profile.avatar = cleanAvatar(conn.user.avatar); saveProfile(); } }
   $('loading').classList.add('gone');
+  if (world instanceof FlatWorld) toast('This browser can’t show the 3D world, so you’re seeing the simple view. Everything else works.');
   const invited = roomFromUrl();
   if (conn.user && invited) return enterRoom(invited);
   showWelcome(invited);
+}
+
+// Stand-in for the 3D world when WebGL isn't available.
+class FlatWorld {
+  constructor() { this.controls = { autoRotate: false }; this.quietNext = false; }
+  setTheme(t) { document.body.dataset.world = t; }
+  setGarden() {} setMembers() {} moveMember() {} setPhase() {} emote() {} say() {} float() {} burst() {}
+  walkMe() {} focusOn() {} setShift() {} nearby() { return null; }
+}
+
+function makeWorld() {
+  return new World($('scene'), $('overlay'), {
+    onGroundTap: (x, z, fromKeys) => {
+      if (!state) return;
+      if (!fromKeys) world.walkMe(x, z);
+      conn.act({ type: 'move', pos: [x, z] });
+      hideWalkHint();
+    },
+    onAvatarTap: id => state && openMember(id),
+  });
 }
 
 function samplePlants() {
@@ -493,12 +512,12 @@ function openAvatar() {
     <div class="field">Shape<div class="chips">${[['round', 'Round'], ['tall', 'Tall'], ['tiny', 'Tiny']].map(([k, l]) => `<button type="button" class="chip" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}">${l}</button>`).join('')}</div></div>
     <div class="field">Face<div class="chips">${[['happy', 'Happy'], ['sleepy', 'Sleepy'], ['wink', 'Wink'], ['cat', 'Whiskers']].map(([k, l]) => `<button type="button" class="chip" data-k="face" data-v="${k}" aria-pressed="${k === a.face}">${l}</button>`).join('')}</div></div>
     <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="saveAv">Save</button></div>`, b => {
-    preview = new AvatarPreview(b.querySelector('#pv')); preview.set(a);
+    try { preview = new AvatarPreview(b.querySelector('#pv')); preview.set(a); } catch { b.querySelector('.preview').hidden = true; }
     b.querySelector('#avName').oninput = e => (name = e.target.value);
     b.querySelectorAll('[data-k]:not([disabled])').forEach(el => el.onclick = () => {
       a[el.dataset.k] = el.dataset.v;
       b.querySelectorAll(`[data-k="${el.dataset.k}"]`).forEach(x => x.setAttribute('aria-pressed', x === el));
-      preview.set(a); preview.wave();
+      preview?.set(a); preview?.wave();
     });
     b.querySelector('#saveAv').onclick = () => {
       profile.avatar = cleanAvatar(a, lv, badges); profile.name = name.trim().slice(0, 24) || profile.name; saveProfile();
@@ -631,3 +650,6 @@ function openMenu() {
     b.querySelector('#mUnlocks').onclick = () => dialog(`<h2>What the garden grows next</h2><p>Every person in a round counts toward these.</p><div class="menuList">${LANDMARKS.map(l => `<div class="btn" style="justify-content:space-between;cursor:default"><span>${esc(l.label)}</span><span style="color:${state.garden.totalMin >= l.at ? '#3fa58f' : '#7a6156'}">${state.garden.totalMin >= l.at ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</span></div>`).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`);
   });
 }
+
+// start once everything above is defined
+boot().catch(err => { console.error(err); $('loading').innerHTML = `<p>Something went wrong loading the garden. ${esc(err.message)}</p>`; });

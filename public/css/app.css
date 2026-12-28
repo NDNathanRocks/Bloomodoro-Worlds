@@ -277,3 +277,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 30px; }
   .goalChip { margin-top: 6px; }
 }
 @media (max-height: 700px) { .goalChip { display: none; } }
+
+/* simple view when 3D isn't available */
+body.flat #stage { background: linear-gradient(180deg, #8fb8de, #f7a8a0 55%, #9cc57a 56%, #7fae5f); }
+body.flat[data-world=frost] #stage { background: linear-gradient(180deg, #0f1430, #4a3f74 55%, #eef3f7 56%, #d7e0e8); }
+body.flat[data-world=dunes] #stage { background: linear-gradient(180deg, #5b4a8a, #d9776a 55%, #e2a66f 56%, #c98b58); }
+body.flat[data-world=tide] #stage { background: linear-gradient(180deg, #3f86c6, #7fd1d8 55%, #f1dfb0 56%, #dcc791); }
+body.flat .walkHint { display: none; }
