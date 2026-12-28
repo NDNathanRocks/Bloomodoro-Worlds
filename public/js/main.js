@@ -267,6 +267,7 @@ function wireConnection() {
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
   conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
+  conn.on('friendPing', f => toast(`${f.name} wants to focus with you 🌱`, 'warm', f.roomId ? { label: 'Join', fn: () => enterRoom(f.roomId) } : null));
   conn.on('kicked', k => { toast(k.text || 'You were removed from this world.'); $('leaveBtn').click(); });
   conn.on('fatal', msg => { toast(msg); conn.signOut(); showWelcome(); });
 }
@@ -275,6 +276,7 @@ function applyState(s) {
   const prev = state;
   state = s;
   world.setTheme(s.theme);
+  world.setGolden?.(s.round % 4 === 0 && s.phase !== 'idle');
   if (prev?.theme !== s.theme) { sound.setTheme(s.theme); syncPocketSoon(); }
   world.setGarden(s.garden);
   world.setMembers(s.members, me);
@@ -324,14 +326,16 @@ function renderTimer() {
   const progress = ph === 'idle' ? 0 : 1 - left / len;
   $('roundBar').style.width = (progress * 100).toFixed(1) + '%';
   world.setPhase(ph, ph === 'focus' ? progress : 0);
-  $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : 'Focusing together') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready when you are';
-  $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min` : `Round ${state.round}`;
+  $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : state.members.filter(m => m.online).length > 1 ? 'Focusing together' : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready when you are';
+  const endsAt = ph !== 'idle' && !paused ? new Date(Date.now() + left).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase() + 'm') : '';
+  $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min focus · ${state.settings.shortMin} min break` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
   $('hint').textContent = ph === 'focus' ? (strict ? (strictAwaySec > 30 ? 'Strict mode: this round won’t count for you. Stay with the next one.' : 'Strict mode: quick trips of up to 30 seconds are fine.') : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
     : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
   const isHost = state.hostId === me, official = !!state.official;
   const host = state.members.find(m => m.id === state.hostId);
-  $('hostChip').textContent = official ? 'Community world' : isHost ? 'You’re the host' : host ? `Host: ${host.name}` : '';
+  $('hostChip').textContent = official ? 'Community' : isHost ? '👑 Host' : host ? `👑 ${host.name}` : '';
+  $('hostChip').title = official ? 'Community world: it runs its own timer' : isHost ? 'You’re the host' : host ? `${host.name} is the host` : '';
   const btn = $('mainBtn');
   btn.className = 'btn big ' + (ph === 'break' ? 'break' : 'primary');
   btn.disabled = false;
@@ -378,10 +382,10 @@ function gamify(ph, paused, left, len, progress) {
   const together = state.members.filter(m => m.online && m.status === 'focusing').length > 1;
   const xp = xpFor(mins, together ? 2 : 1);
   const roundsToday = Math.round((myStats.days?.[dayKey()] || 0) / Math.max(1, state.settings.focusMin));
-  box.hidden = false;
+  box.hidden = !(xp > 0 || together || roundsToday);
   if (xp !== lastXpShown) {
-    box.innerHTML = `<span class="xpNum">+${xp} XP</span>${together ? '<span class="chipX">x1.2 together</span>' : ''}${roundsToday ? `<span class="chipX">round ${roundsToday + 1} today</span>` : ''}`;
-    if (lastXpShown >= 0 && xp > lastXpShown && !paused) { box.querySelector('.xpNum').classList.add('bump'); floatXp(xp - lastXpShown); }
+    box.innerHTML = `${xp > 0 ? `<span class="xpNum">+${xp} XP</span>` : ''}${together ? '<span class="chipX">x1.2 together</span>' : ''}${roundsToday ? `<span class="chipX">round ${roundsToday + 1} today</span>` : ''}`;
+    if (lastXpShown >= 0 && xp > lastXpShown && !paused) { box.querySelector('.xpNum')?.classList.add('bump'); floatXp(xp - lastXpShown); }
     lastXpShown = xp;
   }
   if (paused) return;
@@ -469,7 +473,16 @@ document.addEventListener('visibilitychange', () => {
   if (!state) return;
   conn.act({ type: 'away', away: document.hidden });
   if (!document.hidden && state.phase === 'focus') requestWake();
+  if (!document.hidden) setTimeout(welcomeBack, 450);
 });
+// If the round finished while you were away (or on the dim focus screen),
+// play the bloom again when you come back so you don't miss it.
+let bloomMissed = false;
+function welcomeBack() {
+  if (!state || document.hidden || !$('focusScreen').hidden) return;
+  if (bloomMissed && state.phase === 'break') { bloomMissed = false; world.replayBloom(); milestone('🌸 Your bloom opened while you were away'); sound.chime?.(0.06, true); }
+  else if (state.phase === 'focus') world.bloomPulse(0.7);
+}
 
 // ------------------------------------------------------------------ fx
 // small lists kept on this device
@@ -489,7 +502,7 @@ function handleFx(fx) {
   switch (fx.kind) {
     case 'system':
       addFeed(fx);
-      if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
+      if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); if (document.hidden || !$('focusScreen').hidden) bloomMissed = true; sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
       if (fx.chime === 'start') { sound.start_(); if (document.hidden) notify(APP, fx.text); }
       break;
     case 'react': if (isMuted(fx.from)) break; world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
@@ -1094,21 +1107,25 @@ function openAvatar(tab) {
 }
 
 function openTimerSettings() {
-  const s = state.settings;
-  dialog(`<h2>Timer</h2><p>You’re the host, so changes here apply to everyone in this garden.</p>
-    <div class="chips">${[[25, 5, 'Classic'], [50, 10, 'Deep'], [15, 3, 'Quick'], [90, 15, 'Marathon']].map(([f, b, l]) => `<button type="button" class="chip" data-f="${f}" data-b="${b}">${l} ${f}/${b}</button>`).join('')}</div>
-    <div class="grid2">
-      <label class="field">Focus (min)<input id="fMin" type="number" inputmode="numeric" min="1" max="120" value="${s.focusMin}"></label>
-      <label class="field">Short break<input id="sMin" type="number" inputmode="numeric" min="1" max="60" value="${s.shortMin}"></label>
-      <label class="field">Long break<input id="lMin" type="number" inputmode="numeric" min="1" max="90" value="${s.longMin}"></label>
-      <label class="field">Long break every<input id="rnd" type="number" inputmode="numeric" min="2" max="8" value="${s.roundsBeforeLong}"></label>
-    </div>
-    <label class="toggle"><input type="checkbox" id="autoNext" ${s.autoNext ? 'checked' : ''}> Start the next focus round after a break by itself</label>
-    <div class="dlgFoot"><button class="btn" type="button" id="resetBtn">Reset timer</button><button class="btn primary" type="button" id="okBtn">Save</button></div>`, b => {
-    b.querySelectorAll('[data-f]').forEach(c => c.onclick = () => { b.querySelector('#fMin').value = c.dataset.f; b.querySelector('#sMin').value = c.dataset.b; });
-    b.querySelector('#okBtn').onclick = () => { conn.act({ type: 'settings', settings: { focusMin: b.querySelector('#fMin').value, shortMin: b.querySelector('#sMin').value, longMin: b.querySelector('#lMin').value, roundsBeforeLong: b.querySelector('#rnd').value, autoNext: b.querySelector('#autoNext').checked } }); dlg.close(); };
-    b.querySelector('#resetBtn').onclick = () => confirmDlg('Reset the timer for everyone?', 'This stops the current round for everyone in the garden, and it won’t count toward anyone’s garden or XP.', 'Reset for everyone', () => conn.act({ type: 'reset' }));
-  });
+  const s = { ...state.settings };
+  const PRESETS = [['classic', 'Classic', '🍅', 25, 5, 15], ['deep', 'Deep work', '🌊', 50, 10, 20], ['quick', 'Sprint', '⚡', 15, 3, 10], ['marathon', 'Marathon', '🏔️', 90, 15, 30]];
+  const FIELDS = [['focusMin', 'Focus', 1, 120, 5], ['shortMin', 'Break', 1, 60, 1], ['longMin', 'Long break', 1, 90, 5], ['roundsBeforeLong', 'Long break every', 2, 8, 1]];
+  const which = () => PRESETS.find(p => p[3] === s.focusMin && p[4] === s.shortMin)?.[0] || '';
+  const summary = () => `${s.focusMin} min focus, then a ${s.shortMin} min break. Every ${s.roundsBeforeLong} rounds, a ${s.longMin} min break.`;
+  const html = () => `<h2>Timer</h2><p class="fine">You’re the host, so this changes the timer for everyone here.</p>
+    <div class="presets">${PRESETS.map(([id, l, ic, f, b]) => `<button type="button" class="preset${which() === id ? ' on' : ''}" data-p="${id}"><span class="pIc">${ic}</span><b>${l}</b><small>${f} / ${b} min</small></button>`).join('')}</div>
+    <div class="steppers">${FIELDS.map(([k, l, mn, mx, st]) => `<div class="stepper"><span class="sLabel">${l}</span><div class="sCtl"><button type="button" class="sBtn" data-k="${k}" data-d="-${st}" aria-label="Less ${l.toLowerCase()}">−</button><b id="v-${k}">${s[k]}${k === 'roundsBeforeLong' ? '' : '<small> min</small>'}</b><button type="button" class="sBtn" data-k="${k}" data-d="${st}" aria-label="More ${l.toLowerCase()}">+</button></div></div>`).join('')}</div>
+    <p class="tSummary" id="tSummary">${esc(summary())}</p>
+    <label class="switch"><input type="checkbox" id="autoNext" ${s.autoNext ? 'checked' : ''}><span class="knob"></span><span>Start the next round by itself after a break</span></label>
+    <div class="dlgFoot"><button class="btn ghost" type="button" id="resetBtn">Reset round</button><button class="btn primary" type="button" id="okBtn">Save timer</button></div>`;
+  const wire = b => {
+    const refresh = () => { for (const [k] of FIELDS) b.querySelector('#v-' + k).innerHTML = `${s[k]}${k === 'roundsBeforeLong' ? '' : '<small> min</small>'}`; b.querySelector('#tSummary').textContent = summary(); b.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x.dataset.p === which())); };
+    b.querySelectorAll('[data-p]').forEach(c => c.onclick = () => { const p = PRESETS.find(x => x[0] === c.dataset.p); Object.assign(s, { focusMin: p[3], shortMin: p[4], longMin: p[5] }); refresh(); });
+    b.querySelectorAll('.sBtn').forEach(c => c.onclick = () => { const f = FIELDS.find(x => x[0] === c.dataset.k); const d = +c.dataset.d; let v = s[f[0]] + d; if (f[0] === 'focusMin' && s.focusMin < 5 && d > 0) v = 5; if (f[0] === 'focusMin' && v < 5 && d < 0) v = Math.max(1, s.focusMin - 1); s[f[0]] = Math.max(f[2], Math.min(f[3], v)); refresh(); });
+    b.querySelector('#okBtn').onclick = () => { conn.act({ type: 'settings', settings: { ...s, autoNext: b.querySelector('#autoNext').checked } }); dlg.close(); toast('Timer saved for everyone 🌱'); };
+    b.querySelector('#resetBtn').onclick = () => confirmDlg('Reset the round for everyone?', 'This stops the current round for everyone in the garden, and it won’t count toward anyone’s garden or XP.', 'Reset for everyone', () => conn.act({ type: 'reset' }));
+  };
+  dialog(html(), wire);
 }
 
 function openWorlds() {
@@ -1186,7 +1203,7 @@ function enterFocusScreen() {
   if (!state || state.phase !== 'focus') return;
   closeSheet(); $('focusScreen').hidden = false; document.body.classList.add('fsOn'); renderFocusScreen(); requestWake();
 }
-function exitFocusScreen() { $('focusScreen').hidden = true; $('fsCheck').hidden = true; document.body.classList.remove('fsOn'); }
+function exitFocusScreen() { const was = !$('focusScreen').hidden; $('focusScreen').hidden = true; $('fsCheck').hidden = true; document.body.classList.remove('fsOn'); if (was) setTimeout(welcomeBack, 300); }
 function renderFocusScreen() {
   if ($('focusScreen').hidden || !state) return;
   const { left, len } = timeLeft();
@@ -1350,9 +1367,21 @@ function renderFriends() {
   box.innerHTML = `<h2>Friends</h2>
     ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${picHtml(r, 26)}<b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
     ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
-    ${friends.sort((a, b) => b.online - a.online).map(f => `<div class="friend">${picHtml(f, 36)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online') : 'Away'} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small" data-join="${esc(f.roomId)}">Join</button>` : ''}</div>`).join('')}`;
+    ${friends.sort((a, b) => b.online - a.online || (b.seen || 0) - (a.seen || 0)).map(f => {
+      const quiet = !f.online && (!f.seen || Date.now() - f.seen > 2 * 3600000);
+      const pinged = f.pinged && Date.now() - f.pinged < 12 * 3600000;
+      const status = f.online ? (f.roomName ? `Focusing in ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
+      return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 38)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small primary" data-join="${esc(f.roomId)}">Join</button>` : quiet ? `<button class="btn small pingBtn${pinged ? ' done' : ''}" data-ping="${esc(f.id)}" ${pinged ? 'disabled' : ''}>${pinged ? 'Pinged' : '👋 Ping'}</button>` : ''}</div>`;
+    }).join('')}`;
   box.insertAdjacentHTML('beforeend', qrBtn); $('myQrBtn').onclick = openMyQR;
   box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
+  box.querySelectorAll('[data-ping]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Sending…';
+    const r = await conn.pingFriend(b.dataset.ping);
+    if (r?.error) { toast(r.error); b.disabled = false; b.textContent = '👋 Ping'; return; }
+    b.textContent = 'Pinged'; b.classList.add('done'); toast(`Pinged ${r?.name || 'your friend'} 👋`, 'warm');
+    const f = friendsData.friends.find(x => x.id === b.dataset.ping); if (f) f.pinged = Date.now();
+  });
   box.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => conn.friend('decline', b.dataset.dec));
   box.querySelectorAll('[data-join]').forEach(b => b.onclick = () => enterRoom(b.dataset.join));
 }

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LANDMARKS } from './room.js';
-import { NEW_THEMES, NEW_PALETTES, decorateNew, buildPlantNew, buildLandmarkNew, LANDMARK_LABELS } from './themes.js';
+import { NEW_THEMES, NEW_PALETTES, decorateNew, buildPlantNew, buildLandmarkNew, LANDMARK_LABELS, buildKeepsake, GOLDEN } from './themes.js';
 export const landmarkLabel = (theme, l) => LANDMARK_LABELS[theme]?.[l.id] || l.label;
 
 const TAU = Math.PI * 2;
@@ -712,6 +712,7 @@ export class World {
     const beamMat = new THREE.MeshBasicMaterial({ map: beamTexture(), color: '#fff0c8', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.55, 14, 32, 1, true), beamMat); this.beam.position.y = 2.05 + 7; this.beam.visible = false; g.add(this.beam);
     this.bloomLight = new THREE.PointLight('#ffc46b', 0, 12, 1.6); this.bloomLight.position.y = 2.4; g.add(this.bloomLight);
+    this.keepsakeRoot = new THREE.Group(); this.keepsakeRoot.position.y = 2.45; g.add(this.keepsakeRoot); this.keepsakeShow = 0;
     // a pool of loose petals: drifting during focus, and a storm at full bloom
     const petalGeo = new THREE.SphereGeometry(0.09, 7, 5); petalGeo.scale(1, 0.25, 1.7);
     this.petalPool = new THREE.InstancedMesh(petalGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ff9fb8', emissiveIntensity: 0.25, roughness: 0.6, side: THREE.DoubleSide }), 220);
@@ -737,6 +738,15 @@ export class World {
     if (!P || !this.petals) return;
     const th = THEME_INFO[theme];
     this.bedMat?.color.set(th.bed || '#7fae5f'); this.rimMat?.color.set(th.rim || '#d9cbb8');
+    this.basePalette = P; this.bloomTheme = theme;
+    // the world's keepsake, which rises out of the bloom when a round is done
+    if (this.keepsakeTheme !== theme) {
+      if (this.keepsake) { this.keepsakeRoot.remove(this.keepsake); this.keepsake.traverse(o => o.geometry?.dispose?.()); }
+      this.keepsake = buildKeepsake(theme); this.keepsakeTheme = theme; this.keepsake.scale.setScalar(0.001); this.keepsakeRoot.add(this.keepsake);
+    }
+    this.applyPalette(this.golden ? GOLDEN : P);
+  }
+  applyPalette(P) {
     this.palette = P;
     for (const p of this.petals) { p.mat.color.set(p.layer ? P.inner : P.outer); p.mat.emissive.set(P.glow); }
     this.halo.material.color.set(P.glow); this.bloomLight.color.set(P.glow);
@@ -752,6 +762,12 @@ export class World {
     this.petalPool.setColorAt(i, new THREE.Color(color || P[i % P.length]));
     this.petalPool.instanceColor.needsUpdate = true;
   }
+
+  // every so often a round blooms gold
+  setGolden(on) { on = !!on; if (on === !!this.golden) return; this.golden = on; if (this.basePalette) this.applyPalette(on ? GOLDEN : this.basePalette); }
+
+  // play the bloom again for someone who just came back and missed it
+  replayBloom() { this.fullBloom(); }
 
   // a little heartbeat at 25, 50 and 75 percent
   bloomPulse(strength = 1) {
@@ -1013,6 +1029,16 @@ export class World {
     this.halo.material.opacity = Math.min(0.95, (focusing ? 0.12 + o * 0.35 + late * 0.35 : this.phase === 'break' ? 0.22 : 0.05) + this.flash * 0.5 + Math.sin(t * 2.2) * 0.03 * o);
     this.halo.scale.setScalar(2.2 + o * 2.4 + late * 1.2 + this.flash * 4);
     this.bloomLight.intensity = (focusing ? 0.8 + o * 5 + late * 5 + Math.sin(t * 3) * 0.4 : this.phase === 'break' ? 2 : 0.4) + this.flash * 30;
+    // the keepsake floats up during the break and tucks back in for focus
+    if (this.keepsake) {
+      const want = this.phase === 'break' ? 1 : 0;
+      this.keepsakeShow = lerp(this.keepsakeShow, want, Math.min(1, dt * (want ? 1.4 : 3)));
+      const k = this.keepsakeShow, pop = Math.sin(Math.min(1, k) * Math.PI) * 0.25;
+      this.keepsake.scale.setScalar(Math.max(0.001, k * (1 + pop)));
+      this.keepsake.visible = k > 0.01;
+      this.keepsake.position.y = k * 0.9 + Math.sin(t * 1.6) * 0.08 * k;
+      this.keepsake.rotation.y += dt * 0.9;
+    }
     const lit = focusing ? Math.round(this.progress * this.ringDots.length) : this.phase === 'break' ? this.ringDots.length : 0;
     this.ringDots.forEach((d, i) => { const on = i < lit; d.material.opacity = on ? 0.95 : 0.16; d.scale.setScalar(on ? 1.25 + (i === lit - 1 ? Math.sin(t * 6) * 0.35 : 0) : 1); });
     // the light beam at full bloom

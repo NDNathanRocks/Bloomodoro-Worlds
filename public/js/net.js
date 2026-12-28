@@ -114,6 +114,7 @@ class LiveConnection extends Emitter {
     s.on('friends', f => this.fire('friends', f));
     s.on('friendRequest', f => this.fire('friendRequest', f));
     s.on('kicked', k => this.fire('kicked', k));
+    s.on('friendPing', f => this.fire('friendPing', f));
     s.on('fatal', msg => this.fire('fatal', msg));
     s.on('connect_error', e => { if (e?.data?.fatal) { s.io.opts.reconnection = false; this.fire('fatal', e.data.fatal); } });
     await this.connected(s);
@@ -180,6 +181,7 @@ class LiveConnection extends Emitter {
   async saveProfile(data) { const d = await this.api('/api/profile', data); this.user = d.user; return d.user; }
   async deleteAccount() { if (this.socket) { this.socket.io.opts.reconnection = false; this.socket.disconnect(); } await this.api('/api/account/delete', {}); this.signOut(); }
   async friendCode(code) { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friend:code', code, (err, v) => r(err ? { error: 'Couldn’t reach the server. Try again.' } : v))); }
+  async pingFriend(id) { try { return await this.ask('friend:ping', id, 6000); } catch (e) { return { error: e.message }; } }
   async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return null; } }
   async manageWorld(action, body) { return this.api('/api/myworlds/' + action, body); }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }

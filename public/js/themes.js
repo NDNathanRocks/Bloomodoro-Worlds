@@ -566,3 +566,30 @@ export function buildLandmarkNew(theme, id, g, ticksOf) {
   }
   return false;
 }
+
+// ------------------------------------------------------------ keepsakes
+// What rises out of the bloom when a round is done: a little treasure that
+// belongs to the world, floating and turning over the flower during the break.
+export function buildKeepsake(theme) {
+  const g = new THREE.Group();
+  const gold = (c = '#ffcf3a') => M(c, { metalness: 0.85, roughness: 0.25, emissive: c, emissiveIntensity: 0.25 });
+  const add = (geo, m, x = 0, y = 0, z = 0) => mesh(geo, m, x, y, z, g);
+  switch (theme) {
+    case 'frost': for (let i = 0; i < 6; i++) { const a = mesh(new THREE.BoxGeometry(0.06, 0.7, 0.03), glow('#dfeaff', 0.9), 0, 0, 0, g); a.rotation.z = (i / 6) * Math.PI; for (const k of [-1, 1]) { const b = mesh(new THREE.BoxGeometry(0.04, 0.16, 0.03), glow('#ffffff', 0.9), 0, k * 0.22, 0, a); b.rotation.z = 0.7 * k; } } break;
+    case 'dunes': { add(new THREE.SphereGeometry(0.22, 16, 12), glow('#fff0a8', 1.2)); const c = add(new THREE.TorusGeometry(0.32, 0.03, 6, 24), gold()); c.rotation.x = 1.2; break; }
+    case 'tide': { const sh = add(new THREE.ConeGeometry(0.22, 0.6, 10, 4), M('#ffd9cf', { roughness: 0.4 })); sh.rotation.z = Math.PI / 2; add(new THREE.SphereGeometry(0.1, 10, 8), glow('#ffffff', 0.6, { metalness: 0.4 }), 0.18, 0, 0); break; }
+    case 'neon': { add(new THREE.BoxGeometry(0.42, 0.42, 0.42), basic('#7af5ff', { wireframe: true })); add(new THREE.OctahedronGeometry(0.16, 0), glow('#ff4fd8', 2)); break; }
+    case 'reef': { add(new THREE.SphereGeometry(0.2, 18, 14), M('#fff6f0', { metalness: 0.5, roughness: 0.1, emissive: '#ffe6f0', emissiveIntensity: 0.4 })); const lo = add(new THREE.SphereGeometry(0.34, 14, 8, 0, TAU, 0, Math.PI / 2), M('#c3d3df', { side: THREE.DoubleSide }), 0, -0.12, 0); lo.rotation.x = Math.PI; lo.scale.y = 0.35; break; }
+    case 'arcane': { const st = add(new THREE.OctahedronGeometry(0.28, 0), glow('#d9c8ff', 1.4, { transparent: true, opacity: 0.9 })); st.scale.y = 1.6; const r = add(new THREE.TorusGeometry(0.36, 0.015, 6, 40), glow('#fff1b0', 2)); r.rotation.x = Math.PI / 2; break; }
+    case 'ember': { for (let i = 0; i < 3; i++) { const f = flame(['#ff4b1f', '#ff8a2a', '#ffd27a'][i], 0.9 - i * 0.25); f.position.y = i * 0.08; g.add(f); } add(new THREE.OctahedronGeometry(0.14, 0), glow('#ffd27a', 2)); break; }
+    case 'beat': { const v = add(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 32), M('#111', { metalness: 0.4, roughness: 0.3 })); v.rotation.x = Math.PI / 2; const l = add(new THREE.CylinderGeometry(0.12, 0.12, 0.035, 20), glow('#ff4fa3', 1.2)); l.rotation.x = Math.PI / 2; break; }
+    case 'gym': { const m = add(new THREE.CylinderGeometry(0.28, 0.28, 0.05, 28), gold()); m.rotation.x = Math.PI / 2; add(new THREE.BoxGeometry(0.12, 0.45, 0.02), M('#3c8cff'), 0, 0.42, -0.02); add(new THREE.OctahedronGeometry(0.08, 0), glow('#ffffff', 1), 0, 0, 0.04); break; }
+    case 'dragon': { const e = dragonEgg('#e0483a'); e.scale.setScalar(1.6); e.position.y = -0.4; g.add(e); const r = add(new THREE.TorusGeometry(0.34, 0.02, 6, 30), glow('#ffb347', 1.6)); r.rotation.x = Math.PI / 2; break; }
+    case 'drive': { add(new THREE.CylinderGeometry(0.2, 0.08, 0.32, 16), gold(), 0, 0.12, 0); add(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 6), gold(), 0, -0.1, 0); add(new THREE.BoxGeometry(0.26, 0.06, 0.26), M('#1d1d24'), 0, -0.2, 0); for (const x of [-1, 1]) { const h = add(new THREE.TorusGeometry(0.09, 0.02, 6, 12, Math.PI), gold(), x * 0.21, 0.14, 0); h.rotation.z = -x * Math.PI / 2; } break; }
+    default: { add(new THREE.SphereGeometry(0.2, 16, 12), glow('#ffe27a', 1.2)); for (let i = 0; i < 5; i++) { const pe = add(new THREE.SphereGeometry(0.12, 10, 8), glow('#ffc4d4', 0.6), Math.cos(i * 1.256) * 0.22, 0, Math.sin(i * 1.256) * 0.22); pe.scale.set(1, 0.35, 1.4); pe.rotation.y = -i * 1.256; } }
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  return g;
+}
+// A rare golden bloom, so some rounds feel special.
+export const GOLDEN = { outer: '#ffe08a', inner: '#ffb347', glow: '#ffd36b', core: '#fffbe6', petals: ['#ffe08a', '#fff3c4', '#ffb347', '#ffffff'] };

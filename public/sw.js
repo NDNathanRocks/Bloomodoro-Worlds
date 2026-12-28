@@ -1,6 +1,6 @@
 // Keeps the app shell available so the Home Screen app opens fast.
 // Live room data always comes from the network.
-const CACHE = 'bloom-v9';
+const CACHE = 'bloom-v10';
 const SHELL = ['/', '/index.html', '/css/app.css', '/js/main.js', '/js/world.js', '/js/themes.js', '/js/social.js', '/js/arcade.js', '/js/names.js', '/js/vendor/qrcode.js', '/js/net.js', '/js/audio.js', '/js/room.js', '/js/demo.js', '/js/progression.js', '/js/moderation.js', '/fonts/fraunces.woff2', '/fonts/inter.woff2', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

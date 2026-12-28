@@ -776,3 +776,69 @@ body.arcOn .bottom, body.arcOn header.top { pointer-events: none; }
 /* long labels wrap instead of running off small screens */
 .btn.wide, .stack .btn { white-space: normal; text-align: center; line-height: 1.25; }
 .toast { overflow-wrap: anywhere; }
+
+/* phones: the welcome and lobby card is a sheet that runs to the bottom edge,
+   so there's no strip of world peeking out under it */
+@media (max-width: 640px) {
+  .screen { padding: calc(14px + var(--safe-t)) 0 0; place-items: end stretch; }
+  .screen > .hero { width: 100%; max-height: 100%; border-radius: 28px 28px 0 0; border-bottom: 0; padding-bottom: calc(22px + var(--safe-b)); box-shadow: 0 -10px 40px rgba(43, 36, 32, .16); animation: sheetIn .5s var(--spring); }
+  @keyframes sheetIn { from { transform: translateY(30px); opacity: 0; } }
+}
+@media (max-width: 640px) and (min-height: 700px) {
+  #welcome.screen:has(#lobby[hidden]) { padding-top: calc(30dvh + var(--safe-t)); }
+  #welcome.screen:has(#lobby:not([hidden])) { padding-top: calc(70px + var(--safe-t)); }
+}
+
+/* timer settings: presets, steppers and a switch */
+.presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0 12px; }
+.preset { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; padding: 11px 12px; border-radius: 16px; border: 1px solid var(--line-2); background: var(--white); cursor: pointer; font: inherit; color: var(--ink); transition: border-color .2s, box-shadow .2s, transform .15s var(--ease); }
+.preset:active { transform: scale(.98); }
+.preset .pIc { grid-row: span 2; font-size: 22px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: var(--paper-2); }
+.preset b { font-weight: 650; font-size: 14px; }
+.preset small { color: var(--soft); font-size: 12.5px; }
+.preset.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+.preset.on .pIc { background: var(--accent-tint); }
+.steppers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stepper { background: var(--white); border: 1px solid var(--line); border-radius: 16px; padding: 9px 10px 10px; display: grid; gap: 6px; }
+.sLabel { font: 600 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
+.sCtl { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sCtl b { font: 600 22px/1 var(--serif, Fraunces, Georgia, serif); font-variant-numeric: tabular-nums; }
+.sCtl b small { font: 500 12px var(--sans); color: var(--soft); }
+.sBtn { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--paper); font: 600 20px/1 var(--sans); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.sBtn:active { transform: scale(.92); background: var(--accent-tint); }
+.tSummary { margin: 12px 2px 4px; color: var(--ink-2); font-size: 13.5px; }
+.switch { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; cursor: pointer; font-size: 14px; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch .knob { flex: none; width: 46px; height: 28px; border-radius: 99px; background: var(--line-2); position: relative; transition: background .25s; }
+.switch .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .25s var(--spring); }
+.switch input:checked + .knob { background: var(--accent); }
+.switch input:checked + .knob::after { transform: translateX(18px); }
+.switch input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* the timer card: a softer clock, a richer progress bar, a phase glow */
+.timer::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .6s; background: radial-gradient(120% 70% at 50% 0%, var(--accent-tint), transparent 70%); }
+.timer[data-phase=focus]::before { opacity: .9; }
+.timer[data-phase=break]::before { opacity: .9; background: radial-gradient(120% 70% at 50% 0%, var(--break-tint), transparent 70%); }
+.timer > * { position: relative; }
+.clock { font-weight: 450; letter-spacing: -0.035em; text-shadow: 0 1px 0 rgba(255, 255, 255, .6); }
+.bar { height: 8px; border-radius: 99px; margin: 4px 18px 10px; background: rgba(43, 36, 32, .07); box-shadow: inset 0 1px 2px rgba(43, 36, 32, .08); position: relative; overflow: visible; }
+.bar i { border-radius: 99px; background: linear-gradient(90deg, #f2a07f, var(--focus)); position: relative; box-shadow: 0 0 12px rgba(200, 103, 74, .35); }
+.bar i::after { content: ''; position: absolute; right: -2px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px var(--focus), 0 2px 6px rgba(0, 0, 0, .2); opacity: 0; transition: opacity .3s; }
+.timer[data-phase=focus] .bar i::after, .timer[data-phase=break] .bar i::after { opacity: 1; }
+.timer[data-phase=break] .bar i { background: linear-gradient(90deg, #9fd8c8, var(--break)); box-shadow: 0 0 12px rgba(63, 140, 120, .3); }
+.timer[data-phase=break] .bar i::after { box-shadow: 0 0 0 3px var(--break), 0 2px 6px rgba(0, 0, 0, .2); }
+.timer[data-phase=idle] .bar { opacity: .5; }
+#roundInfo { font-variant-numeric: tabular-nums; }
+.friend.on .pic { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px #4fbf7f; border-radius: 50%; }
+.pingBtn { background: var(--accent-tint); border-color: transparent; color: var(--accent-ink); box-shadow: none; }
+.pingBtn.done { background: transparent; color: var(--soft); border-color: var(--line); }
+.phase { flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.phase > * { overflow: hidden; text-overflow: ellipsis; }
+#hostChip { max-width: 34%; }
+.sCtl b { white-space: nowrap; }
+@media (max-width: 400px) {
+  .phase { gap: 6px; font-size: 11.5px; }
+  #phaseChip { font-size: 10px; padding: 3px 8px; }
+  .sCtl b { font-size: 19px; }
+  .sBtn { width: 32px; height: 32px; }
+}

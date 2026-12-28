@@ -431,7 +431,7 @@ async function friendList(u) {
     const rid = shows ? where.get(id) : '', r = rid && rooms.get(rid);
     const days = f.stats?.days || {}, wk = Date.now() - 7 * 86400000;
     const week = Object.entries(days).filter(([k]) => new Date(k + 'T12:00:00Z').getTime() > wk).reduce((a, [, v]) => a + v, 0);
-    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), roomId: rid || '', roomName: r?.name || '', avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
+    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), seen: shows ? (userSockets.has(id) ? Date.now() : f.lastSeen || 0) : 0, pinged: (u.pinged || {})[id] || 0, roomId: rid || '', roomName: r?.name || '', avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
   }
   const reqs = [];
   for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f) reqs.push({ id, name: f.name }); }
@@ -618,6 +618,25 @@ io.on('connection', socket => {
     if (f) { f.friends = (f.friends || []).filter(x => x !== user.id); store.putUser(f); await sendFriends(f.id); }
     await sendFriends(user.id);
   });
+  // A gentle "come focus with me" for a friend who hasn't been around. One per
+  // friend every 12 hours, a few a day, and never to someone who blocked you.
+  on('friend:ping', async (to, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (limited()) return reply({ error: 'Slow down a little and try again.' });
+    const f = await store.getUser(String(to || '').slice(0, 40));
+    if (!f || f.deleted || !(user.friends || []).includes(f.id)) return reply({ error: 'You can only ping friends.' });
+    if ((f.blocked || []).includes(user.id)) return reply({ ok: true }); // quietly drop it
+    user.pinged = Object.fromEntries(Object.entries(user.pinged || {}).filter(([, at]) => Date.now() - at < 12 * 3600000));
+    if (user.pinged[f.id]) return reply({ error: `You pinged ${f.name} recently. Give it a little while.` });
+    if (!rate('ping:' + user.id, 8, 24 * 3600000)) return reply({ error: 'That’s plenty of pings for today.' });
+    user.pinged[f.id] = Date.now(); store.putUser(user);
+    const rid = where.get(user.id);
+    const url = rid ? '/?room=' + rid : '/';
+    await pushTo(f.id, { title: `${user.name} wants to focus with you 🌱`, body: rid ? 'Tap to join their world.' : 'Open Bloomodoro and grow something together.', url }).catch(() => {});
+    for (const s of userSockets.get(f.id) || []) s.emit('friendPing', { from: user.id, name: user.name, roomId: rid || '' });
+    reply({ ok: true, name: f.name });
+  });
+
   on('tutorialDone', () => {
     if (user.stats.tutorial) return;
     user.stats.tutorial = true;
@@ -631,7 +650,7 @@ io.on('connection', socket => {
   on('leave', () => { if (room) { socket.leave(room.id); room.leave(user.id); room = null; where.delete(user.id); tellFriends(user).catch(() => {}); } });
   on('disconnect', () => {
     userSockets.get(user.id)?.delete(socket);
-    if (!userSockets.get(user.id)?.size) { userSockets.delete(user.id); where.delete(user.id); tellFriends(user).catch(() => {}); }
+    if (!userSockets.get(user.id)?.size) { userSockets.delete(user.id); where.delete(user.id); user.lastSeen = Date.now(); store.putUser(user); tellFriends(user).catch(() => {}); }
     if (!room) return;
     if (!socketsOf(room.id, user.id).length) room.drop(user.id);
   });
