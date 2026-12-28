@@ -326,9 +326,9 @@ function renderTimer() {
   const progress = ph === 'idle' ? 0 : 1 - left / len;
   $('roundBar').style.width = (progress * 100).toFixed(1) + '%';
   world.setPhase(ph, ph === 'focus' ? progress : 0);
-  $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : state.members.filter(m => m.online).length > 1 ? 'Focusing together' : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready when you are';
+  $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : state.members.filter(m => m.online).length > 1 ? 'Focusing together' : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready';
   const endsAt = ph !== 'idle' && !paused ? new Date(Date.now() + left).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase() + 'm') : '';
-  $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min focus · ${state.settings.shortMin} min break` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
+  $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} / ${state.settings.shortMin} min` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
   $('hint').textContent = ph === 'focus' ? (strict ? (strictAwaySec > 30 ? 'Strict mode: this round won’t count for you. Stay with the next one.' : 'Strict mode: quick trips of up to 30 seconds are fine.') : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
     : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
@@ -1623,4 +1623,21 @@ function openMenu() {
 }
 
 // start once everything above is defined
-boot().catch(err => { console.error(err); $('loading').innerHTML = `<p>Something went wrong loading the garden. ${esc(err.message)}</p>`; });
+// Friendly handling for anything that slips through.
+let lastOops = 0;
+addEventListener('unhandledrejection', e => {
+  console.error(e.reason);
+  if (Date.now() - lastOops < 15000 || !$('loading').hidden) return;
+  lastOops = Date.now();
+  const msg = e.reason?.message || '';
+  toast(/reach|connection|network|fetch|load failed/i.test(msg) ? 'Can’t reach Bloomodoro right now. It will keep trying.' : 'Something didn’t work just then. Please try that again.');
+});
+addEventListener('offline', () => toast('You’re offline. Your round keeps going and you’ll reconnect when you’re back.'));
+addEventListener('online', () => { conn?.socket?.connected || conn?.socket?.connect?.(); });
+
+boot().catch(err => {
+  console.error(err);
+  const offline = !navigator.onLine;
+  $('loading').innerHTML = `<div class="seed"></div><p>${offline ? 'You’re offline. Connect to the internet to open your garden.' : 'The garden didn’t load this time.'}</p><button class="btn primary" id="retryBoot" type="button">Try again</button>`;
+  $('retryBoot').onclick = () => location.reload();
+});

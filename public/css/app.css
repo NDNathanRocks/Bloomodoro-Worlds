@@ -858,3 +858,5 @@ body.arcOn .bottom, body.arcOn header.top { pointer-events: none; }
 .mGo { color: var(--soft); font-size: 20px; }
 .mRow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .seg.bodies { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+dialog:focus, dialog:focus-visible { outline: none; }
+#loading .btn { margin-top: 14px; }

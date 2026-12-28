@@ -108,7 +108,7 @@ export class RoomCore {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60),
       // the running round, so a server restart doesn't wipe a round in progress
       timer: { phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft, pausedBy: this.pausedBy, round: this.round, startedBy: this.startedBy, savedAt: this.now() },
-      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
+      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', inRoundSince: m.inRoundSince || 0, pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
     };
   }
   load(s) {
@@ -199,6 +199,7 @@ export class RoomCore {
     if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, this.now() - m.awaySince); m.awaySince = 0; }
     m.hidden = false;
     m.status = this.phase === 'focus' && !this.pausedLeft ? 'focusing' : 'here';
+    if (this.phase === 'focus' && !m.inRoundSince) m.inRoundSince = this.now();
     if (!this.hostId && !this.official) this.hostId = m.id;
     if (fresh) this.emit('fx', { kind: 'system', text: `${m.name} joined the garden`, at: this.now() });
     // community worlds keep a round going whenever someone is there
@@ -247,6 +248,7 @@ export class RoomCore {
     for (const m of this.members.values()) {
       if (m.online) m.status = phase === 'focus' ? 'focusing' : 'break';
       m.awayMs = 0; m.awaySince = m.hidden ? this.now() : 0; m.warned = false;
+      m.inRoundSince = phase === 'focus' && m.online ? this.now() : 0;
     }
   }
   // how long someone has been out of the app this round
@@ -257,9 +259,13 @@ export class RoomCore {
     const minutes = this.settings.focusMin;
     const t = this.now();
     // strict mode: leaving the app for more than 30 seconds in one go wilts your sprout this round
-    const wilted = [...this.members.values()].filter(m => m.online && m.strict && this.awayFor(m, t) > STRICT_GRACE);
-    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(this.awayFor(m, t) / 1000), at: t });
-    const present = [...this.members.values()].filter(m => m.online && m.status !== 'away' && !wilted.includes(m));
+    const wilted = [...this.members.values()].filter(m => m.strict && m.inRoundSince && (this.awayFor(m, t) > STRICT_GRACE || (!m.online && t - (m.leftAt || t) > STRICT_GRACE)));
+    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(Math.max(this.awayFor(m, t), m.online ? 0 : t - (m.leftAt || t)) / 1000), at: t });
+    // Everyone who was part of this round counts, even if their phone locked or
+    // they stepped away (gentle and steady focus). Joining for the last few
+    // minutes doesn't, and strict mode asks you to stay.
+    const len = minutes * 60000;
+    const present = [...this.members.values()].filter(m => !wilted.includes(m) && m.inRoundSince && t - m.inRoundSince >= Math.min(len * 0.5, len - 60000) && (m.online || !m.strict));
     if (!present.length) { this.emit('fx', { kind: 'system', text: 'The round ended with nobody here, so the garden waited.', at: t }); return; }
     this.garden.totalMin += minutes * present.length;
     this.garden.sessions += 1;
@@ -283,6 +289,7 @@ export class RoomCore {
       m.todayMin = (m.todayMin || 0) + minutes;
     }
     for (const m of present) m.intent = '';
+    for (const m of this.members.values()) m.inRoundSince = 0;
     this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id, strict: present.filter(m => m.strict).map(m => m.id), tags: Object.fromEntries(present.map(m => [m.id, m.tag || ''])) });
     this.emit('fx', { kind: 'system', text: `Focus round done. ${present.length > 1 ? `${present.length} of you` : 'You'} grew the garden.`, at: this.now(), chime: 'done' });
   }
@@ -305,7 +312,8 @@ export class RoomCore {
     let dirty = false;
     // drop people who have been disconnected for more than 3 minutes
     for (const m of [...this.members.values()]) {
-      if (!m.online && m.leftAt && t - m.leftAt > 180000) { this.members.delete(m.id); dirty = true; }
+      const holding = this.phase === 'focus' && m.inRoundSince && t - m.leftAt < 3 * 3600000; // their phone may just be locked
+      if (!m.online && m.leftAt && t - m.leftAt > 180000 && !holding) { this.members.delete(m.id); dirty = true; }
     }
     const host = this.members.get(this.hostId);
     if (!this.official && (!host || (!host.online && t - host.leftAt > 60000))) {

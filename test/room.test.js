@@ -231,7 +231,8 @@ test('a running round survives a server restart and still counts', () => {
   back.join({ id: 'alice', name: 'alice', avatar: {}, level: 5 });
   clock.add(room.settings.focusMin * 60000); back.tick();
   assert.equal(back.phase, 'break');
-  assert.deepEqual(fx.find(f => f.type === 'focusDone').members, ['alice']);
+  // bob's app hadn't reconnected yet, but he was part of the round, so it still counts for him
+  assert.deepEqual(fx.find(f => f.type === 'focusDone').members.sort(), ['alice', 'bob']);
 });
 
 test('a round saved long ago does not restart, and an empty round grows nothing', () => {
@@ -243,8 +244,22 @@ test('a round saved long ago does not restart, and an empty round grows nothing'
   const back = new RoomCore({ id: room.id, now: clock.now, saved });
   assert.equal(back.phase, 'idle');
   const { room: r2, clock: c2, join: j2 } = setup();
-  j2('solo'); r2.act('solo', { type: 'start' }); r2.drop('solo');
+  j2('solo'); r2.act('solo', { type: 'start' }); r2.leave('solo');
   const before = r2.garden.totalMin;
   c2.add(r2.settings.focusMin * 60000 + 1000); r2.tick();
   assert.equal(r2.garden.totalMin, before);
+});
+
+test('a locked phone still counts in gentle focus, but not in strict, and late joiners do not count', () => {
+  const { room, clock, join, fx } = setup();
+  join('host'); join('locked'); join('strictone');
+  room.act('strictone', { type: 'strict', on: true });
+  room.act('host', { type: 'start' });
+  clock.add(60000); room.drop('locked'); room.drop('strictone');
+  clock.add((room.settings.focusMin - 3) * 60000); room.tick();
+  join('late');
+  clock.add(2 * 60000 + 1000); room.tick();
+  const done = fx.find(f => f.type === 'focusDone');
+  assert.deepEqual(done.members.sort(), ['host', 'locked']);
+  assert.ok(fx.some(f => f.kind === 'wilted' && f.to === 'strictone'));
 });

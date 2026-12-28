@@ -72,7 +72,7 @@ function causticMaterial() {
       void main(){ vec2 p = (u - 0.5) * 22.0; float c = 0.0;
         for (int i = 0; i < 3; i++) { float fi = float(i); p += vec2(sin(t*0.5 + p.y*0.7 + fi), cos(t*0.4 + p.x*0.6 - fi)) * 0.6; c += 0.5 / abs(sin(p.x + t*0.3) * sin(p.y - t*0.2) + 1.2); }
         float edge = 1.0 - smoothstep(0.38, 0.5, length(u - 0.5));
-        gl_FragColor = vec4(vec3(0.55, 0.95, 1.0) * pow(c / 3.0, 5.0) * 0.32 * edge, 1.0); }`,
+        gl_FragColor = vec4(vec3(0.55, 0.95, 1.0) * clamp(pow(c / 3.0, 4.0) * 0.07, 0.0, 0.24) * edge, 1.0); }`,
   });
 }
 function windowTexture(seed = 1, lit = ['#7af5ff', '#ff4fd8', '#ffe27a', '#b48cff']) {
