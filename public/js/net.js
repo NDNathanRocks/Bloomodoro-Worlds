@@ -96,7 +96,7 @@ class LiveConnection extends Emitter {
   async ensureSocket() {
     if (this.socket) return this.socket;
     const { io } = await import('/socket.io/socket.io.esm.min.js');
-    const s = io({ auth: { token: this.token }, transports: ['websocket', 'polling'], reconnectionDelayMax: 4000 });
+    const s = io({ auth: { token: this.token }, transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelayMax: 4000 });
     this.socket = s;
     s.on('connect', async () => {
       this.fire('link', 'online');

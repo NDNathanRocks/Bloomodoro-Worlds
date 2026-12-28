@@ -54,7 +54,7 @@ b, strong { font-weight: 650; }
 
 /* loading */
 #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; background: radial-gradient(circle at 50% 42%, #fbeee2, #f0d2bf); z-index: 50; transition: opacity .7s var(--ease); font: 500 15px var(--sans); color: var(--ink-2); }
-#loading.gone { opacity: 0; pointer-events: none; }
+#loading.gone { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .7s var(--ease), visibility 0s .7s; }
 .seed { width: 40px; height: 40px; border-radius: 50% 50% 50% 0; background: var(--sage); transform: rotate(-45deg); animation: sprout 1.4s ease-in-out infinite alternate; }
 @keyframes sprout { to { transform: rotate(-45deg) scale(1.2); background: #94bd84; } }
 

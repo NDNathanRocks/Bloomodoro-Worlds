@@ -124,3 +124,8 @@ test('your worlds can be renamed, hidden and deleted by the host only', async ()
     assert.match((await call(sa, 'join', { roomId: id })).error, /expired|never existed/);
   } finally { sa.close(); sb.close(); }
 });
+
+test('the live connection also works over long polling, for networks that block websockets', async () => {
+  const s = await new Promise((res, rej) => { const c = io(BASE, { auth: { token: people.a.token }, transports: ['polling'], extraHeaders: { origin: BASE }, reconnection: false }); const t = setTimeout(() => rej(new Error('timeout')), 5000); c.once('connect', () => { clearTimeout(t); res(c); }); c.once('connect_error', e => { clearTimeout(t); rej(e); }); });
+  try { const { id } = await call(s, 'create', { name: 'Polling test', theme: 'drive' }); assert.match(id, /^[a-z0-9]{8}$/); } finally { s.close(); }
+});

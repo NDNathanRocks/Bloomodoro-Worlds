@@ -1627,7 +1627,7 @@ function openMenu() {
 let lastOops = 0;
 addEventListener('unhandledrejection', e => {
   console.error(e.reason);
-  if (Date.now() - lastOops < 15000 || !$('loading').hidden) return;
+  if (Date.now() - lastOops < 15000 || !$('loading').classList.contains('gone')) return;
   lastOops = Date.now();
   const msg = e.reason?.message || '';
   toast(/reach|connection|network|fetch|load failed/i.test(msg) ? 'Can’t reach Bloomodoro right now. It will keep trying.' : 'Something didn’t work just then. Please try that again.');
