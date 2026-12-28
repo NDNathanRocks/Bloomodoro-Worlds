@@ -229,7 +229,7 @@ test('a running round survives a server restart and still counts', () => {
   assert.equal(back.hostId, 'alice');
   assert.ok(Math.abs(back.timeLeft() - (room.settings.focusMin - 11) * 60000) < 2000);
   back.join({ id: 'alice', name: 'alice', avatar: {}, level: 5 });
-  clock.add(room.settings.focusMin * 60000); back.tick();
+  clock.add((room.settings.focusMin - 11) * 60000 + 1000); back.tick();
   assert.equal(back.phase, 'break');
   // bob's app hadn't reconnected yet, but he was part of the round, so it still counts for him
   assert.deepEqual(fx.find(f => f.type === 'focusDone').members.sort(), ['alice', 'bob']);
@@ -248,6 +248,24 @@ test('a round saved long ago does not restart, and an empty round grows nothing'
   const before = r2.garden.totalMin;
   c2.add(r2.settings.focusMin * 60000 + 1000); r2.tick();
   assert.equal(r2.garden.totalMin, before);
+});
+
+test('a round that ran out while the server slept still counts when the world wakes up', () => {
+  const { room, clock, join } = setup();
+  join('alice'); join('bob');
+  room.act('alice', { type: 'start' });
+  clock.add(16 * 60000); // the free server goes to sleep 16 minutes in
+  const saved = JSON.parse(JSON.stringify(room.save()));
+  clock.add(2 * 3600000); // alice opens the app two hours later
+  const back = new RoomCore({ id: room.id, now: clock.now, saved });
+  const fx = []; back.on((type, d) => fx.push({ type, ...d }));
+  const before = back.garden.sessions;
+  back.join({ id: 'alice', name: 'alice', avatar: {}, level: 5 });
+  back.tick();
+  assert.deepEqual(fx.find(f => f.type === 'focusDone').members.sort(), ['alice', 'bob']);
+  assert.equal(back.garden.sessions, before + 1);
+  assert.equal(back.phase, 'idle'); // no stale break left running
+  assert.ok(fx.some(f => f.kind === 'system' && /while everyone was away/.test(f.text)));
 });
 
 test('a locked phone still counts in gentle focus, but not in strict, and late joiners do not count', () => {

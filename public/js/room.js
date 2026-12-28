@@ -108,7 +108,7 @@ export class RoomCore {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60),
       // the running round, so a server restart doesn't wipe a round in progress
       timer: { phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft, pausedBy: this.pausedBy, round: this.round, startedBy: this.startedBy, savedAt: this.now() },
-      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', inRoundSince: m.inRoundSince || 0, pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
+      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', inRoundSince: m.inRoundSince || 0, tz: Number.isFinite(m.tz) ? m.tz : undefined, pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
     };
   }
   load(s) {
@@ -124,7 +124,9 @@ export class RoomCore {
     if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0 };
     const tm = s.timer, t = this.now();
     // pick the round back up if the server was only gone for a little while
-    if (tm && (tm.phase === 'focus' || tm.phase === 'break') && (tm.pausedLeft || tm.endsAt > t - 10 * 60000)) {
+    // A focus round that ran out while the server was asleep still counts, so it is
+    // picked back up and credited on the next tick, even hours later.
+    if (tm && (tm.phase === 'focus' || tm.phase === 'break') && (tm.pausedLeft || tm.endsAt > t - 10 * 60000 || (tm.phase === 'focus' && tm.endsAt > t - 12 * 3600000 && (+tm.savedAt || 0) >= tm.endsAt - this.settings.focusMin * 30000))) {
       Object.assign(this, { phase: tm.phase, breakKind: tm.breakKind === 'long' ? 'long' : 'short', endsAt: +tm.endsAt || 0, pausedLeft: +tm.pausedLeft || 0, pausedBy: String(tm.pausedBy || ''), round: Math.max(1, +tm.round || 1), startedBy: String(tm.startedBy || '') });
       if (this.official && this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; }
       for (const p of Array.isArray(s.people) ? s.people.slice(0, 40) : []) {
@@ -296,7 +298,14 @@ export class RoomCore {
 
   advance(by) {
     if (this.phase === 'focus') {
+      const late = this.now() - this.endsAt > this.settings.shortMin * 60000 && !this.pausedLeft;
       this.finishFocus();
+      if (late) { // the round ended long ago (the server was asleep): count it, but skip the stale break
+        this.round += 1; this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; this.pausedBy = '';
+        for (const m of this.members.values()) if (m.online) m.status = 'here';
+        this.emit('fx', { kind: 'system', text: 'That round finished while everyone was away. It still counts.', at: this.now() });
+        return;
+      }
       this.breakKind = this.round % this.settings.roundsBeforeLong === 0 ? 'long' : 'short';
       this.startPhase('break', by);
     } else if (this.phase === 'break') {
