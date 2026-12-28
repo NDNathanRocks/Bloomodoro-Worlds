@@ -35,6 +35,7 @@ export const COSMETICS = {
     { id: 'mushroom', label: 'Mushroom hat', badge: 'nightowl' },
     { id: 'beret', label: 'Painter beret', badge: 'streak3' },
     { id: 'wizard', label: 'Starry wizard hat', badge: 'deep' },
+    { id: 'laurel', label: 'Laurel crown', badge: 'steady' },
     { id: 'halo', label: 'Halo', level: 10 },
     { id: 'crown', label: 'Crown', level: 15 },
   ],
@@ -74,7 +75,62 @@ export const BADGES = [
   { id: 'nightowl', label: 'Night owl', text: 'Finish a round after 10 pm' },
   { id: 'deep', label: 'Deep work', text: 'Focus 3 hours in one day' },
   { id: 'tenhours', label: 'Ten hours', text: 'Reach 10 hours in total' },
+  { id: 'steady', label: 'Steady hands', text: 'Finish 5 rounds in strict mode' },
 ];
+
+// What you're focusing on, for your stats.
+export const TAGS = [
+  { id: 'study', label: 'Study', icon: '📚' },
+  { id: 'work', label: 'Work', icon: '💼' },
+  { id: 'jobs', label: 'Job hunt', icon: '📮' },
+  { id: 'read', label: 'Reading', icon: '📖' },
+  { id: 'create', label: 'Create', icon: '🎨' },
+  { id: 'life', label: 'Life admin', icon: '🧺' },
+];
+
+// Daily quests: three small goals a day, picked from this list.
+export const QUESTS = [
+  { id: 'min50', label: 'Focus for 50 minutes', goal: 50, of: d => d.min },
+  { id: 'rounds2', label: 'Finish 2 rounds', goal: 2, of: d => d.rounds },
+  { id: 'rounds3', label: 'Finish 3 rounds', goal: 3, of: d => d.rounds },
+  { id: 'friend', label: 'Finish a round with a friend', goal: 1, of: d => d.together },
+  { id: 'strict', label: 'Finish a round in strict mode', goal: 1, of: d => d.strict },
+  { id: 'morning', label: 'Finish a round before noon', goal: 1, of: d => d.morning },
+  { id: 'kind', label: 'Send 3 high fives, cheers or hearts', goal: 3, of: d => d.social },
+  { id: 'tagged', label: 'Tag what you focus on, twice', goal: 2, of: d => d.tagged },
+];
+export const QUEST_XP = 10, QUEST_BONUS = 20;
+const hash = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+export function questsFor(uid, day) {
+  const pool = [...QUESTS], out = [];
+  let h = hash(uid + day);
+  while (out.length < 3) { const i = h % pool.length; out.push(pool.splice(i, 1)[0]); h = hash(String(h)); }
+  return out;
+}
+export function dailyOf(stats, day) { return { rounds: 0, together: 0, strict: 0, morning: 0, social: 0, tagged: 0, ...(stats.daily?.[day] || {}), min: stats.days?.[day] || 0 }; }
+export function questState(stats, uid, day) {
+  const d = dailyOf(stats, day), done = stats.questsDone?.[day] || [];
+  return questsFor(uid, day).map(q => ({ id: q.id, label: q.label, goal: q.goal, cur: Math.min(q.goal, q.of(d) || 0), done: done.includes(q.id) }));
+}
+// Marks newly finished quests and adds their XP. Returns what was finished.
+export function claimQuests(stats, uid, day) {
+  const st = questState(stats, uid, day), done = new Set(stats.questsDone?.[day] || []);
+  const fresh = st.filter(q => !q.done && q.cur >= q.goal).map(q => q.id);
+  if (!fresh.length) return { fresh: [], xp: 0 };
+  fresh.forEach(id => done.add(id));
+  let xp = fresh.length * QUEST_XP;
+  const all = st.every(q => done.has(q.id));
+  if (all) xp += QUEST_BONUS;
+  stats.questsDone = { ...(stats.questsDone || {}), [day]: [...done] };
+  const keys = Object.keys(stats.questsDone).sort(); for (const k of keys.slice(0, -10)) delete stats.questsDone[k];
+  stats.xp = (stats.xp || 0) + xp;
+  return { fresh, xp, all };
+}
+export function bumpDaily(stats, day, key, n = 1) {
+  stats.daily = { ...(stats.daily || {}) };
+  stats.daily[day] = { ...(stats.daily[day] || {}) }; stats.daily[day][key] = (stats.daily[day][key] || 0) + n;
+  const keys = Object.keys(stats.daily).sort(); for (const k of keys.slice(0, -10)) delete stats.daily[k];
+}
 
 // What each milestone gives you, so the app can say exactly what's new and where.
 export function rewardsFor(badgeId) {
@@ -124,5 +180,6 @@ export function checkBadges(stats, { groupSize, localHour, todayMin, streakDays 
   if (localHour >= 22 || localHour < 4) add('nightowl');
   if (todayMin >= 180) add('deep');
   if (stats.totalMin >= 600) add('tenhours');
+  if ((stats.strictRounds || 0) >= 5) add('steady');
   return [...have];
 }

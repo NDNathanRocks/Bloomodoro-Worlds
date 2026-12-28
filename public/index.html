@@ -42,6 +42,7 @@
       <div class="or" id="orline" hidden><span>or</span></div>
       <form id="guestForm" class="row">
         <input id="guestName" maxlength="24" placeholder="Your name" autocomplete="nickname" required>
+        <input id="guestSite" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp">
         <button class="btn primary" type="submit">Continue</button>
       </form>
       <p class="fine" id="demoNote" hidden>Preview: three pretend friends join you, rounds last 2 minutes and count 10x toward levels, so you can see things grow. Progress stays in this browser.</p>
@@ -52,6 +53,7 @@
       <div id="lobbyLevel" class="lobbyLevel"></div>
       <div class="row wrap"><button class="btn ghost" id="editAvatar1">Your character</button><button class="btn ghost" id="journey1">Your journey</button></div>
       <div id="tutorialBox"></div>
+      <div id="questsBox"></div>
       <div id="friendsBox"></div>
       <div id="worldsBox"></div>
       <h2>Start a world</h2>
@@ -110,21 +112,24 @@
       <div class="bar"><i id="roundBar"></i></div>
       <div class="xpLive" id="xpLive" hidden></div>
       <p class="hint" id="hint"></p>
-      <div class="intentRow" id="intentRow"><input id="intentIn" maxlength="60" placeholder="What are you focusing on? (optional)" autocomplete="off"></div>
+      <button type="button" class="aimLine" id="aimLine"></button>
       <div class="controls">
         <button class="btn primary big" id="mainBtn">Start focus</button>
         <button class="icon round" id="skipBtn" aria-label="Skip"></button>
         <button class="icon round" id="timerSettingsBtn" aria-label="Timer settings"></button>
       </div>
+      <div class="modeRow"><button type="button" class="modeChip" id="tagChip"></button><button type="button" class="modeChip" id="strictChip"></button><button type="button" class="modeChip" id="breatheBtn" hidden><span>🫧</span>Take a breath</button></div>
       <button class="goalChip" id="goalChip"><span class="goalTrack"><i id="goalFill"></i></span><span id="goalText"></span></button>
     </div>
     <div class="nearPill" id="nearPill" hidden></div>
     <div class="dock card">
-      <div class="tray" id="tray" hidden></div>
-      <div class="dockRow">
-        <div class="emojis" id="emojiRow"></div>
-        <button class="icon round" id="moreBtn" aria-label="More reactions and emotes"></button>
-        <button class="btn small" id="chatBtn">Chat <span class="badge" id="chatBadge" hidden></span></button>
+      <div class="sheet" id="sheet" hidden></div>
+      <div class="dockRow" role="toolbar" aria-label="Say hi">
+        <button type="button" class="dockBtn" data-sheet="react"><span class="dIcon">😊</span><span>React</span></button>
+        <button type="button" class="dockBtn" data-sheet="emote"><span class="dIcon">💃</span><span>Emote</span></button>
+        <button type="button" class="dockBtn" data-sheet="thought"><span class="dIcon">💭</span><span>Thought</span></button>
+        <button type="button" class="dockBtn" data-sheet="aim"><span class="dIcon">🎯</span><span>Aim</span></button>
+        <button type="button" class="dockBtn" id="chatBtn"><span class="dIcon">💬</span><span>Chat</span><span class="badge" id="chatBadge" hidden></span></button>
       </div>
     </div>
   </div>
@@ -135,6 +140,7 @@
 <canvas id="confetti" aria-hidden="true"></canvas>
 <div class="roundDone" id="roundDone" hidden></div>
 <div class="milestone" id="milestone" hidden></div>
+<div id="breathe" hidden><div class="brCircle" data-s="out"></div><p id="brText">Breathe in</p><button class="btn small" id="brClose" type="button">I’m done</button></div>
 <div id="coach" hidden><div class="coachCard"><span class="coachStep" id="coachStep"></span><p id="coachText"></p><div class="row"><button class="btn small" id="coachSkip">Skip tutorial</button><button class="btn small primary" id="coachNext">Next</button></div></div></div>
 <dialog id="dlg"><form method="dialog" class="dlgInner"><div id="dlgBody"></div></form></dialog>
 <div id="toasts" aria-live="polite"></div>

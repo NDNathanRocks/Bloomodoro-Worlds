@@ -235,6 +235,8 @@ function buildHat(kind, accent, color) {
     const c = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.75, 16), M('#3f3d7a')); c.position.y = 0.26; c.rotation.z = 0.12; g.add(c);
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.04, 24), M('#3f3d7a')); brim.position.y = -0.1; g.add(brim);
     for (let i = 0; i < 4; i++) { const st = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 1 })); const a = i * 1.7; st.position.set(Math.cos(a) * 0.2, 0.05 + i * 0.12, Math.sin(a) * 0.2); g.add(st); }
+  } else if (kind === 'laurel') {
+    for (let i = 0; i < 14; i++) { const a = (i / 14) * TAU; if (Math.abs(Math.sin(a / 2)) < 0.18) continue; const l = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), M(i % 2 ? '#7fb069' : '#5f9a45')); l.scale.set(0.6, 0.35, 1.4); l.position.set(Math.cos(a) * 0.36, -0.04 + Math.sin(i) * 0.02, Math.sin(a) * 0.36); l.rotation.y = -a; l.rotation.z = 0.5; g.add(l); }
   } else if (kind === 'halo') {
     const h = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 8, 28), new THREE.MeshStandardMaterial({ color: '#ffe680', emissive: '#ffcc33', emissiveIntensity: 1.2 }));
     h.rotation.x = Math.PI / 2; h.position.y = 0.2; g.add(h); g.userData.float = h;

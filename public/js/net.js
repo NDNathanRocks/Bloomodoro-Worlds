@@ -63,8 +63,8 @@ class LiveConnection extends Emitter {
     catch { return null; }
   }
 
-  async signInGuest(name) {
-    const d = await this.api('/api/auth/guest', { name, token: this.token });
+  async signInGuest(name, extra = {}) {
+    const d = await this.api('/api/auth/guest', { name, token: this.token, ...extra });
     this.setSession(d);
     return this.user;
   }
@@ -108,6 +108,7 @@ class LiveConnection extends Emitter {
     s.on('progress', pr => this.fire('progress', pr));
     s.on('friends', f => this.fire('friends', f));
     s.on('friendRequest', f => this.fire('friendRequest', f));
+    s.on('kicked', k => this.fire('kicked', k));
     s.on('fatal', msg => this.fire('fatal', msg));
     if (!s.connected) await new Promise((ok, fail) => { s.once('connect', ok); setTimeout(() => fail(new Error('Could not reach the garden server.')), 12000); });
     return s;

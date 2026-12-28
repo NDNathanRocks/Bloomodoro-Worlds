@@ -1,8 +1,8 @@
 import { World, THEME_INFO, AvatarPreview } from './world.js';
 import { createConnection, store } from './net.js';
-import { Sound, MOODS as SOUND_MOODS, LockScreen } from './audio.js';
+import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
-import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT } from './progression.js';
+import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, xpForLevel, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, TAGS, questState, QUEST_XP, QUEST_BONUS } from './progression.js';
 
 const APP = 'Bloomodoro Worlds';
 const $ = id => document.getElementById(id);
@@ -20,10 +20,17 @@ const ICONS = {
   lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
   more: svg('<path d="M12 5v14M5 12h14"/>'),
   board: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
+  share: svg('<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
+  shuffle: svg('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
 };
-const EMOJI = ['🌱', '🔥', '💛', '🍵', '🙌'];
-const EMOTES = [['wave', 'Wave'], ['cheer', 'Cheer'], ['dance', 'Dance'], ['hug', 'Hug'], ['water', 'Water'], ['sleep', 'Nap']];
-const MORE_EMOJI = ['✨', '💪', '🌸', '😴', '🥳', '🎧', '📚', '☕'];
+const REACT_GROUPS = [
+  ['Cheer', ['🙌', '🔥', '💪', '👏', '🎉', '🥳', '💯', '⭐']],
+  ['Kind', ['💛', '🫶', '🤗', '🌸', '🌷', '💐', '💜', '🧡']],
+  ['Calm', ['🍵', '☕', '😌', '😴', '🌙', '🎧', '🍀', '🌱']],
+  ['Feels', ['😂', '😅', '🤯', '🧠', '🙏', '👋', '✨', '🌈']],
+];
+const THOUGHT_IDEAS = ['In the zone', 'Halfway there', 'Stuck, but trying', 'Need a coffee', 'Almost done!', 'Slow and steady today'];
+const EMOTES = [['wave', 'Wave', '👋', 'Say hi'], ['cheer', 'Cheer', '📣', 'Hype the room'], ['dance', 'Dance', '💃', 'Victory wiggle'], ['hug', 'Hug', '🤗', 'Hug whoever’s near'], ['water', 'Water', '🪴', 'Water the garden'], ['sleep', 'Nap', '😴', 'Snooze it off']];
 const MOODS = ['', '😊', '😌', '🔥', '😵‍💫', '🥱', '🤓', '🎧'];
 const ACCENTS = ['#6b4f3a', '#2f5d62', '#6d3b55', '#b4472c', '#3b4a7a', '#f2f2f2', '#5f9a45', '#2a211c'];
 const STARTER_COLORS = COSMETICS.color.filter(c => c.level === 1).map(c => c.id);
@@ -45,7 +52,7 @@ const myLevel = () => levelInfo(myStats.xp || 0);
 // ------------------------------------------------------------------ boot
 
 async function boot() {
-  for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['moreBtn', 'more'], ['boardBtn', 'board'], ['boardClose', 'close']]) $(id).innerHTML = ICONS[ic];
+  for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['boardBtn', 'board'], ['boardClose', 'close']]) $(id).innerHTML = ICONS[ic];
   $('inviteBtn').innerHTML = ICONS.invite.replace('<svg', '<svg width="18" height="18"') + '<span>Invite</span>';
   try { world = makeWorld(); }
   catch (e) {
@@ -131,13 +138,14 @@ function showWelcome(invited) {
   if (conn.user) return showLobby(invited);
   $('signin').hidden = false; $('lobby').hidden = true;
   $('guestName').value = profile.name || '';
+  const shownAt = Date.now();
   if (invited) $('lede').textContent = 'A friend invited you to their garden. Pick a name and hop in.';
   if (conn.config.googleClientId) setupGoogle(invited);
   $('guestForm').onsubmit = async e => {
     e.preventDefault();
     const name = $('guestName').value.trim().slice(0, 24) || 'Friend';
     profile.name = name; saveProfile();
-    try { const u = await conn.signInGuest(name); myStats = { ...emptyStats(), ...u.stats }; sound.start(); invited ? enterRoom(invited) : showLobby(); }
+    try { const u = await conn.signInGuest(name, { ms: Date.now() - shownAt, website: $('guestSite').value }); myStats = { ...emptyStats(), ...u.stats }; sound.start(); invited ? enterRoom(invited) : showLobby(); }
     catch (err) { toast(err.message); }
   };
 }
@@ -171,7 +179,8 @@ function showLobby(invited) {
   $('signin').hidden = true; $('lobby').hidden = false;
   const lv = myLevel();
   $('helloLine').innerHTML = `${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
-  $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}<em>${lv.into} / ${lv.need} XP</em></span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>`;
+  const st = streak(myStats);
+  $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}<em>${lv.into} / ${lv.need} XP</em></span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>${st ? `<span class="streakChip">🔥 ${st}-day streak${st >= (myStats.best || 0) && st > 1 ? ' · your best yet' : ''}</span>` : ''}`;
   $('signOut').onclick = () => { conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); };
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
@@ -198,6 +207,7 @@ function showLobby(invited) {
   $('makePublic').disabled = !canList; $('makePublic').checked = false;
   $('publicLabel').textContent = canList ? `List it in community worlds so anyone can join (up to ${PUBLIC_WORLD_LIMIT})` : `Listing worlds for everyone opens at level ${PUBLIC_WORLD_LEVEL}`;
   renderTutorialBox();
+  renderQuests();
   loadFriends();
   loadWorlds();
   const rec = conn.mode === 'live' ? (conn.user.rooms || []).slice().reverse() : [];
@@ -205,6 +215,7 @@ function showLobby(invited) {
   $('recent').innerHTML = rec.length ? '<p class="fine" style="width:100%">Jump back in</p>' + rec.map(r => `<button class="btn small" data-r="${esc(r)}">${esc(names[r] || r)}</button>`).join('') : '';
   $('recent').querySelectorAll('[data-r]').forEach(b => b.onclick = () => enterRoom(b.dataset.r));
   checkUnseen();
+  maybeAskInstall();
 }
 
 // ------------------------------------------------------------------ room
@@ -213,13 +224,16 @@ async function enterRoom(id) {
     world.quietNext = true;
     const r = await conn.join(id, { name: profile.name || conn.user?.name, avatar: profile.avatar });
     me = r.me;
+    if (strict) conn.act({ type: 'strict', on: true });
+    if (myTag) conn.act({ type: 'tag', tag: myTag });
+    renderModes();
     $('welcome').hidden = true; $('room').hidden = false;
     world.setShift(innerHeight > 560 ? 0.17 : 0.1);
     $('feedList').innerHTML = '';
     if (conn.mode === 'live') history.replaceState(null, '', `${location.pathname}?room=${id}`);
     world.controls.autoRotate = true;
     setTimeout(() => world.focusOn(me), 1200);
-    if (store.get('fg.sound') !== 'off') { sound.setOn(true); updateSoundBtn(); }
+    if (store.get('fg.sound') !== 'off') { sound.setOn(true); updateSoundBtn(); syncPocket(); }
     addFeed({ kind: 'system', text: conn.mode === 'demo' ? 'Preview garden: Juniper, Milo and Saffron are pretend friends, and rounds count 10x toward levels.' : 'Tip: share the invite link so friends can join you.' });
     renderLevel();
   } catch (err) {
@@ -231,13 +245,14 @@ async function enterRoom(id) {
 
 function wireConnection() {
   conn.on('state', s => applyState(s));
-  conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); });
+  conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); if (!$('lobby').hidden) renderQuests(); });
   conn.on('progress', p => onProgress(p));
   conn.on('friends', f => { friendsData = f; renderFriends(); });
   conn.on('friendRequest', f => toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
   conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
+  conn.on('kicked', k => { toast(k.text || 'You were removed from this world.'); $('leaveBtn').click(); });
   conn.on('fatal', msg => { toast(msg); conn.signOut(); showWelcome(); });
 }
 
@@ -245,7 +260,7 @@ function applyState(s) {
   const prev = state;
   state = s;
   world.setTheme(s.theme);
-  if (prev?.theme !== s.theme) sound.setTheme(s.theme);
+  if (prev?.theme !== s.theme) { sound.setTheme(s.theme); syncPocketSoon(); }
   world.setGarden(s.garden);
   world.setMembers(s.members, me);
   $('roomTitle').textContent = s.name;
@@ -257,9 +272,10 @@ function applyState(s) {
   if (!$('boardPanel').hidden) renderBoard();
   if (s.phase !== lastPhase) {
     if (lastPhase === 'focus' && s.phase === 'break') lastRoundDoneAt = Date.now();
+    if (s.phase === 'focus') { strictAwaySec = 0; hiddenAt = document.hidden ? Date.now() : 0; }
     roundMarks = new Set(); lastXpShown = -1;
     if (s.phase === 'focus') coachEvent('start');
-    if (s.phase === 'idle') lock.stop();
+    if (s.phase === 'idle' && !pocketWanted()) lock.stop();
     if (s.phase === 'focus') {
       requestWake();
       // everyone's intention floats up as the round begins
@@ -268,7 +284,8 @@ function applyState(s) {
     lastPhase = s.phase;
   }
   const mine = s.members.find(m => m.id === me);
-  if (mine && document.activeElement !== $('intentIn')) $('intentIn').value = mine.intent || '';
+  renderAim(mine);
+  if (sheetOpen === 'aim' && !document.activeElement?.closest?.('#sheet')) renderSheet();
   renderTimer();
 }
 
@@ -294,9 +311,8 @@ function renderTimer() {
   $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : 'Focusing together') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready when you are';
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} min` : `Round ${state.round}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
-  $('hint').textContent = ph === 'focus' ? (focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
+  $('hint').textContent = ph === 'focus' ? (strict ? `Strict mode: keep Bloomodoro open. ${Math.max(0, 15 - strictAwaySec)}s of grace left.` : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
     : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
-  $('intentRow').hidden = ph !== 'idle';
   const isHost = state.hostId === me, official = !!state.official;
   const host = state.members.find(m => m.id === state.hostId);
   $('hostChip').textContent = official ? 'Community world' : isHost ? 'You’re the host' : host ? `Host: ${host.name}` : '';
@@ -317,6 +333,7 @@ function renderTimer() {
   $('clock').classList.toggle('final', ph === 'focus' && !paused && left < 10500 && left > 0);
   gamify(ph, paused, left, len, progress);
   updateLock(ph, paused, left, len);
+  $('breatheBtn').hidden = ph !== 'break';
   document.title = ph === 'idle' ? APP : `${fmt(left)} · ${ph === 'focus' ? 'Focus' : 'Break'}`;
   // gentle nearby interaction during breaks
   const near = ph !== 'focus' ? world.nearby() : null;
@@ -328,7 +345,11 @@ function renderTimer() {
   }
 }
 setInterval(renderTimer, 250);
-addEventListener('pointerdown', () => { if (sound.ctx?.state === 'suspended') sound.ctx.resume(); if (state && state.phase !== 'idle' && !lock.on && store.get('fg.lock') !== 'off') startLock(); });
+addEventListener('pointerdown', () => {
+  if (sound.ctx?.state === 'suspended') sound.ctx.resume();
+  if (pocketWanted() && pocketUrl && !lock.playing()) lock.play();
+  if (state && state.phase !== 'idle' && !lock.on && store.get('fg.lock') !== 'off') startLock();
+});
 
 // ---------------------------------------------------------- rewards
 function gamify(ph, paused, left, len, progress) {
@@ -367,6 +388,14 @@ function roundSummary(fx) {
   const xp = xpFor(mins, together ? 2 : 1);
   const el = $('roundDone');
   // let the flower burst open first, then show what you earned
+  if (Date.now() - wiltedAt < 4000) {
+    setTimeout(() => {
+      el.innerHTML = `<div class="rdCard wilt"><div class="rdMark wilt"><span></span></div><p class="rdKicker">Strict mode</p><h2>Your sprout wilted</h2><p>You were away for ${wiltedSecs}s this round, so it didn’t count for you. The garden still grew for everyone else. Stay with the next one.</p></div>`;
+      el.hidden = false; el.classList.remove('out');
+      setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 4600);
+    }, 1500);
+    return;
+  }
   setTimeout(() => {
     el.innerHTML = `<div class="rdCard"><div class="rdMark"><span></span></div><p class="rdKicker">Full bloom</p><h2>Round complete</h2><div class="rdXp">+<span id="rdNum">0</span> XP</div><p>A new sprout joined your garden${together ? ', with the together bonus' : ''}.</p></div>`;
     el.hidden = false; el.classList.remove('out');
@@ -377,13 +406,14 @@ function roundSummary(fx) {
   }, 1500);
 }
 function updateLock(ph, paused, left, len) {
-  if (ph === 'idle' || !lock.on) return;
+  if (!lock.on) return;
   if (Date.now() - lockTick < 1000) return;
   lockTick = Date.now();
+  if (ph === 'idle') return lock.update({ title: SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'Bloomodoro', artist: state ? state.name : 'Bloomodoro Worlds', len: 0, left: 0, paused: false });
   lock.update({ title: `${fmt(left)} left · ${paused ? 'Paused' : ph === 'focus' ? 'Focusing' : 'Break'}`, artist: `${state.name} · ${state.members.filter(m => m.online).length} here`, len, left, paused });
 }
 function startLock() {
-  lock.start({
+  lock.start(pocketWanted() && pocketUrl ? pocketUrl : undefined, {
     pause: () => { if (state?.hostId === me) conn.act({ type: 'pause' }); else conn.act({ type: 'askPause' }); },
     play: () => { if (state?.hostId === me && state.pausedLeft) conn.act({ type: 'resume' }); },
   });
@@ -424,12 +454,16 @@ document.addEventListener('visibilitychange', () => {
 
 // ------------------------------------------------------------------ fx
 // small lists kept on this device
-const jget = k => { try { const v = JSON.parse(store.get(k) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const jget = (k, d = []) => { try { const v = JSON.parse(store.get(k) || 'null'); return v && typeof v === 'object' && Array.isArray(v) === Array.isArray(d) ? v : d; } catch { return d; } };
 const jset = (k, v) => store.set(k, JSON.stringify(v));
 // People you've muted stay muted for you on this device.
 const muted = new Set(jget('fg.muted'));
 const isMuted = id => muted.has(id);
-function setMuted(id, on) { on ? muted.add(id) : muted.delete(id); jset('fg.muted', [...muted]); }
+function setMuted(id, on, name) {
+  on ? muted.add(id) : muted.delete(id); jset('fg.muted', [...muted]);
+  const names = jget('fg.mutedNames', {}); if (on) names[id] = name || names[id] || 'Someone'; else delete names[id]; jset('fg.mutedNames', names);
+  if (state) conn.act({ type: 'block', to: id, on });
+}
 function nameOf(id) { return state?.members.find(m => m.id === id)?.name || 'Someone'; }
 
 function handleFx(fx) {
@@ -439,19 +473,23 @@ function handleFx(fx) {
       if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
       if (fx.chime === 'start') { sound.start_(); if (document.hidden) notify(APP, fx.text); }
       break;
-    case 'react': world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
+    case 'react': if (isMuted(fx.from)) break; world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
     case 'paused':
       addFeed(fx); sound.nudge();
       if (fx.from !== me) { toast(`${fx.name} paused the timer for everyone`, 'warm'); navigator.vibrate?.(80); notify('Timer paused', fx.text); }
       break;
     case 'resumed': addFeed(fx); if (fx.from !== me) { toast(`${fx.name} resumed the timer`); sound.start_(); } break;
     case 'denied': if (fx.to === me) toast(fx.text); break;
+    case 'reported': if (fx.to === me) toast(`Thanks for telling us. ${fx.name} is blocked for you, and the report was sent.`); break;
+    case 'reportHost': if (fx.to === me) toast(`${fx.name} was reported by someone here${fx.count > 1 ? ` (${fx.count} reports)` : ''}.`, 'warm', { label: 'Remove them', fn: () => conn.act({ type: 'kick', to: fx.uid }) }); break;
+    case 'wilted': if (fx.to === me) { wiltedAt = Date.now(); wiltedSecs = fx.secs; } break;
     case 'askPause':
       if (fx.to === me) { sound.nudge(); toast(`${fx.name} asked to pause`, 'warm', { label: 'Pause for all', fn: () => conn.act({ type: 'pause' }) }); notify(`${fx.name} asked to pause`, 'Tap to open the garden.'); }
       else if (fx.from === me) toast('Asked the host to pause');
       break;
     case 'post': if (isMuted(fx.from)) break; if (!$('boardPanel').hidden) renderBoard(); else if (fx.from !== me) toast(`${fx.name} posted on the board`); break;
     case 'emote':
+      if (isMuted(fx.from)) break;
       world.emote(fx.from, fx.emote);
       if (fx.emote === 'cheer') world.float(fx.from, '🎉');
       if (fx.emote === 'hug') world.float(fx.from, '🤗');
@@ -530,6 +568,12 @@ function onProgress(p) {
   if (wait > 0) return setTimeout(() => onProgress(p), wait);
   renderLevel();
   if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
+  if (p.quests?.fresh?.length) {
+    const names = questState(myStats, conn.user?.id || '', dayKey()).filter(q => p.quests.fresh.includes(q.id)).map(q => q.label);
+    milestone(p.quests.all ? '✦ All of today’s quests done' : '✓ Quest complete'); sound.chime();
+    toast(`${names.join(' and ') || 'Quest done'}: +${p.quests.xp} XP${p.quests.all ? ', with the all-three bonus' : ''}`, 'warm');
+    renderQuests();
+  }
   if (p.toLevel > p.fromLevel || p.unlocks.length || p.newBadges.length) {
     sound.done();
     if (p.toLevel > p.fromLevel) confetti(180);
@@ -592,23 +636,17 @@ setTimeout(hideWalkHint, 12000);
 
 // --------------------------------------------------------------- room UI
 function wireRoomUI() {
-  $('emojiRow').innerHTML = EMOJI.map(e => `<button aria-label="Send ${e}">${e}</button>`).join('');
-  $('emojiRow').querySelectorAll('button').forEach((b, i) => b.onclick = () => { sound.start(); conn.act({ type: 'react', emoji: EMOJI[i] }); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); });
-  $('tray').innerHTML = `<div class="emojis">${MORE_EMOJI.map(e => `<button data-x="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>
-    <div class="emotes">${EMOTES.map(([k, l]) => `<button class="btn" data-e="${k}">${l}</button>`).join('')}<button class="btn" id="thoughtBtn">Share a thought</button></div>`;
-  $('tray').querySelectorAll('[data-x]').forEach(b => b.onclick = () => conn.act({ type: 'react', emoji: b.dataset.x }));
-  $('tray').querySelectorAll('[data-e]').forEach(b => b.onclick = () => { conn.act({ type: 'emote', emote: b.dataset.e }); closeTray(); });
-  $('thoughtBtn').onclick = () => { closeTray(); openThought(); };
-  $('moreBtn').onclick = () => { $('tray').hidden = !$('tray').hidden; $('moreBtn').classList.toggle('on', !$('tray').hidden); };
+  document.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => { sound.start(); openSheet(b.dataset.sheet); });
+  $('aimLine').onclick = () => openSheet('aim');
+  document.addEventListener('pointerdown', e => { if (sheetOpen && !e.target.closest('.dock') && !e.target.closest('#aimLine') && !e.target.closest('dialog')) closeSheet(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
   $('nearPill').onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a || !nearId) return; if (a === 'highfive') conn.act({ type: 'highfive', to: nearId }); else conn.act({ type: 'emote', emote: 'hug' }); };
-  $('intentIn').onchange = () => conn.act({ type: 'intent', text: $('intentIn').value });
-  $('intentIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('intentIn').blur(); $('mainBtn').click(); } };
   $('mainBtn').onclick = () => {
     sound.start();
     if (!state) return;
     if (state.official) return;
     if (state.hostId !== me) { if (state.phase !== 'idle' && !state.pausedLeft) conn.act({ type: 'askPause' }); return; }
-    if (state.phase === 'idle') { if ($('intentIn').value.trim()) conn.act({ type: 'intent', text: $('intentIn').value }); conn.act({ type: 'start' }); startLock(); }
+    if (state.phase === 'idle') { closeSheet(); conn.act({ type: 'start' }); startLock(); }
     else conn.act({ type: state.pausedLeft ? 'resume' : 'pause' });
     if ('Notification' in window && Notification.permission === 'default' && !store.get('fg.notify')) {
       Notification.requestPermission().then(p => store.set('fg.notify', p === 'granted' ? 'on' : 'off')).catch(() => {});
@@ -617,12 +655,17 @@ function wireRoomUI() {
   $('skipBtn').onclick = () => confirmDlg('Skip ahead?', state.phase === 'focus' ? 'Skipping moves everyone to a break, and this round won’t grow the garden.' : 'This ends the break for everyone.', 'Skip', () => conn.act({ type: 'skip' }));
   $('timerSettingsBtn').onclick = openTimerSettings;
   $('inviteBtn').onclick = invite;
-  $('leaveBtn').onclick = () => { conn.leave(); lock.stop(); endCoach(true); state = null; me = null; $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
+  $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
   $('soundBtn').onclick = openSound;
   $('levelBtn').onclick = openJourney;
   $('goalChip').onclick = openJourney;
+  $('tagChip').onclick = openTags;
+  $('strictChip').onclick = openStrict;
+  $('breatheBtn').onclick = openBreathe;
+  $('brClose').onclick = () => { $('breathe').hidden = true; clearTimeout(breatheTimer); };
+  renderModes();
   $('menuBtn').onclick = openMenu;
-  $('chatBtn').onclick = () => { $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
+  $('chatBtn').onclick = () => { closeSheet(); $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
   $('feedClose').onclick = () => ($('feed').hidden = true);
   $('boardBtn').onclick = () => { $('boardPanel').hidden = !$('boardPanel').hidden; $('feed').hidden = true; renderBoard(); };
   $('boardClose').onclick = () => ($('boardPanel').hidden = true);
@@ -632,7 +675,65 @@ function wireRoomUI() {
   $('chatForm').onsubmit = e => { e.preventDefault(); const v = $('chatInput').value.trim(); if (v) conn.act({ type: 'chat', text: v }); $('chatInput').value = ''; };
 }
 
-function closeTray() { $('tray').hidden = true; $('moreBtn').classList.remove('on'); }
+// ------------------------------------------------ react, emote, thought, aim
+let sheetOpen = '', reactGroup = 0;
+const recentReacts = () => jget('fg.recent').filter(e => REACT_GROUPS.some(g => g[1].includes(e))).slice(0, 8);
+function openSheet(kind) {
+  if (sheetOpen === kind) return closeSheet();
+  sheetOpen = kind; $('feed').hidden = true;
+  renderSheet();
+  $('sheet').hidden = false;
+  document.querySelectorAll('[data-sheet]').forEach(b => b.setAttribute('aria-expanded', b.dataset.sheet === kind));
+  if (kind === 'thought' || kind === 'aim') setTimeout(() => $('sheet').querySelector('input')?.focus({ preventScroll: true }), 60);
+}
+function closeSheet() { sheetOpen = ''; $('sheet').hidden = true; document.querySelectorAll('[data-sheet]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+function sendReact(e, btn) {
+  conn.act({ type: 'react', emoji: e });
+  jset('fg.recent', [e, ...jget('fg.recent').filter(x => x !== e)].slice(0, 8));
+  if (btn) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }
+}
+function renderSheet() {
+  const el = $('sheet'), kind = sheetOpen; if (!kind) return;
+  el.dataset.k = kind;
+  const head = (icon, title, sub) => `<div class="shHead"><span class="shIcon">${icon}</span><div><b>${title}</b><small>${sub}</small></div><button type="button" class="icon" id="shClose" aria-label="Close">${ICONS.close}</button></div>`;
+  if (kind === 'react') {
+    const rec = recentReacts();
+    const groups = rec.length ? [['Recent', rec], ...REACT_GROUPS] : REACT_GROUPS;
+    reactGroup = Math.min(reactGroup, groups.length - 1);
+    el.innerHTML = head('😊', 'Reactions', 'Pop up over your head for everyone. Tap as many as you like.')
+      + `<div class="shTabs">${groups.map(([n], i) => `<button type="button" data-g="${i}" aria-selected="${i === reactGroup}">${n}</button>`).join('')}</div>
+      <div class="reactGrid">${groups[reactGroup][1].map(e => `<button type="button" data-x="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>`;
+    el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { reactGroup = +b.dataset.g; renderSheet(); });
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => sendReact(b.dataset.x, b));
+  } else if (kind === 'emote') {
+    const near = nearId && state?.members.find(m => m.id === nearId);
+    el.innerHTML = head('💃', 'Emotes', 'Your character acts it out in the garden.')
+      + `<div class="emoteGrid">${near ? `<button type="button" class="emoteTile hf" data-hf="1"><span>🙌</span><b>High five</b><small>${esc(near.name)} is next to you</small></button>` : ''}${EMOTES.map(([k, l, i, d]) => `<button type="button" class="emoteTile" data-e="${k}"><span>${i}</span><b>${l}</b><small>${d}</small></button>`).join('')}</div>`;
+    el.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { conn.act({ type: 'emote', emote: b.dataset.e }); closeSheet(); });
+    el.querySelector('[data-hf]')?.addEventListener('click', () => { conn.act({ type: 'highfive', to: nearId }); closeSheet(); });
+  } else if (kind === 'thought') {
+    el.innerHTML = head('💭', 'Thought bubble', 'Floats over your head for a few seconds. Good for a quick check-in.')
+      + `<form class="thoughtForm" id="thForm"><input id="thIn" maxlength="80" placeholder="What’s on your mind?" autocomplete="off" enterkeyhint="send"><button class="btn primary">Float it</button></form>
+      <div class="chips">${THOUGHT_IDEAS.map(t => `<button type="button" class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+    const go = v => { v = v.trim(); if (!v) return; conn.act({ type: 'thought', text: v }); closeSheet(); };
+    el.querySelector('#thForm').onsubmit = e => { e.preventDefault(); go(el.querySelector('#thIn').value); };
+    el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => go(b.dataset.t));
+  } else if (kind === 'aim') {
+    const mine = state?.members.find(m => m.id === me);
+    const others = (state?.members || []).filter(m => m.id !== me && m.online && m.intent && !isMuted(m.id));
+    el.innerHTML = head('🎯', 'Your aim for this round', 'One clear goal. It floats up when the round starts.')
+      + `<form class="thoughtForm" id="aimForm"><input id="aimIn" maxlength="60" value="${esc(mine?.intent || '')}" placeholder="Finish the intro section" autocomplete="off" enterkeyhint="done"><button class="btn primary">Set</button></form>
+      <div class="tagStrip">${TAGS.map(t => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${t.id === myTag}">${t.icon} ${esc(t.label)}</button>`).join('')}</div>
+      ${others.length ? `<div class="aims"><small>What everyone’s working on</small>${others.slice(0, 6).map(m => `<div class="aimRow"><span class="face" style="background:${esc(m.avatar.color)}">${esc((m.name[0] || '?').toUpperCase())}</span><b>${esc(m.name)}</b><span>${esc(m.intent)}</span></div>`).join('')}</div>` : ''}`;
+    el.querySelector('#aimForm').onsubmit = e => { e.preventDefault(); conn.act({ type: 'intent', text: el.querySelector('#aimIn').value }); closeSheet(); toast(el.querySelector('#aimIn').value.trim() ? 'Aim set. It floats up when the round starts.' : 'Aim cleared.'); };
+    el.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => { setTag(b.dataset.tag === myTag ? '' : b.dataset.tag); el.querySelectorAll('[data-tag]').forEach(x => x.setAttribute('aria-pressed', x.dataset.tag === myTag)); });
+  }
+  el.querySelector('#shClose').onclick = closeSheet;
+}
+function renderAim(mine) {
+  const t = TAGS.find(x => x.id === myTag);
+  $('aimLine').innerHTML = mine?.intent ? `<span class="aIcon">🎯</span><span class="aText">${esc(mine.intent)}</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}` : `<span class="aIcon">🎯</span><span class="aText muted">Set your aim for this round</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}`;
+}
 
 async function invite() {
   if (!state) return;
@@ -669,7 +770,8 @@ function openMember(id) {
     ${isMe ? `<div class="field">Your mood<div class="chips">${MOODS.map(x => `<button type="button" class="chip" data-m="${x}" aria-pressed="${x === (m.mood || '')}">${x || 'None'}</button>`).join('')}</div></div>
       <div class="dlgFoot"><button class="btn" type="button" id="dressBtn">Dress up</button><button class="btn primary">Done</button></div>`
     : `<div class="dlgFoot" style="justify-content:stretch"><button type="button" class="btn primary" id="nudgeBtn">Nudge to focus</button><button type="button" class="btn" id="hfBtn">High five</button><button type="button" class="btn" id="loveBtn">Send 💛</button></div>
-      <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}<button type="button" class="btn ghost" id="muteBtn">${isMuted(id) ? 'Unmute' : 'Mute'}</button></div>`}`, b => {
+      <div class="dlgFoot" style="justify-content:stretch">${friendsData.friends.some(f => f.id === id) ? '<span class="fine">You’re friends</span>' : '<button type="button" class="btn" id="friendBtn">Add friend</button>'}${state.hostId === me && m.online && !state.official ? '<button type="button" class="btn" id="hostBtn">Make host</button>' : ''}</div>
+      <div class="safeRow"><button type="button" class="btn ghost small" id="muteBtn">${isMuted(id) ? 'Unblock' : 'Block'}</button><button type="button" class="btn ghost small" id="reportBtn">Report</button>${state.hostId === me && !state.official ? '<button type="button" class="btn ghost small danger" id="kickBtn">Remove</button>' : ''}</div>`}`, b => {
     if (isMe) {
       b.querySelectorAll('[data-m]').forEach(c => c.onclick = () => { conn.act({ type: 'mood', mood: c.dataset.m }); dlg.close(); });
       b.querySelector('#dressBtn').onclick = () => openAvatar();
@@ -678,12 +780,39 @@ function openMember(id) {
       b.querySelector('#hfBtn').onclick = () => { conn.act({ type: 'highfive', to: id }); dlg.close(); };
       b.querySelector('#loveBtn').onclick = () => { conn.act({ type: 'react', emoji: '💛' }); world.float(id, '💛'); dlg.close(); };
       b.querySelector('#friendBtn')?.addEventListener('click', () => { conn.friend('add', id); toast(`Friend request sent to ${m.name}`); dlg.close(); });
-      b.querySelector('#muteBtn').onclick = () => { const on = !isMuted(id); setMuted(id, on); toast(on ? `${m.name} is muted for you. Their messages and posts won’t show.` : `${m.name} is unmuted.`); renderBoard(); dlg.close(); };
+      b.querySelector('#muteBtn').onclick = () => { const on = !isMuted(id); setMuted(id, on, m.name); toast(on ? `${m.name} is blocked. You won’t see their messages, reactions or posts, and they can’t nudge you.` : `${m.name} is unblocked.`); renderBoard(); dlg.close(); };
+      b.querySelector('#reportBtn').onclick = () => openReport(m);
+      b.querySelector('#kickBtn')?.addEventListener('click', () => dialog(`<h2>Remove ${esc(m.name)}?</h2><p>They leave the world right away.</p>
+        <div class="menuList"><button type="button" class="btn" id="k10">Remove for 10 minutes</button><button type="button" class="btn danger" id="kBan">Remove and ban from this world</button></div><div class="dlgFoot"><button class="btn primary">Cancel</button></div>`, x => {
+        x.querySelector('#k10').onclick = () => { conn.act({ type: 'kick', to: id }); dlg.close(); toast(`${m.name} was removed for 10 minutes.`); };
+        x.querySelector('#kBan').onclick = () => { conn.act({ type: 'ban', to: id }); dlg.close(); toast(`${m.name} is banned from this world. You can undo it in Safety.`); };
+      }));
       b.querySelector('#hostBtn')?.addEventListener('click', () => confirmDlg(`Make ${m.name} the host?`, 'They’ll control the timer for everyone, and you won’t be able to change it.', 'Make host', () => conn.act({ type: 'transfer', to: id })));
     }
   });
 }
 
+const REPORT_WHY = [['spam', 'Spam or a bot'], ['mean', 'Mean, bullying or harassing'], ['unsafe', 'Sexual, hateful or unsafe'], ['name', 'Bad name or avatar'], ['other', 'Something else']];
+function openReport(m) {
+  dialog(`<h2>Report ${esc(m.name)}</h2><p>Reports are private. ${esc(m.name)} is blocked for you straight away, the host hears about it, and when several people report the same person they’re removed for an hour.</p>
+    <div class="menuList">${REPORT_WHY.map(([k, l]) => `<button type="button" class="btn" data-why="${k}">${l}</button>`).join('')}</div>
+    <p class="fine">If someone is in danger, contact local emergency services.</p><div class="dlgFoot"><button class="btn primary">Cancel</button></div>`, b => {
+    b.querySelectorAll('[data-why]').forEach(x => x.onclick = () => { conn.act({ type: 'report', to: m.id, why: x.dataset.why }); setMuted(m.id, true, m.name); renderBoard(); dlg.close(); });
+  });
+}
+function openSafety() {
+  const host = state.hostId === me && !state.official;
+  const names = jget('fg.mutedNames', {}), blocked = [...muted];
+  dialog(`<h2>Safety</h2><p>Bloomodoro filters slurs, threats, put-downs and spam, slows down floods of messages, and keeps links and contact details out of community worlds.</p>
+    ${host ? `<label class="toggle"><input type="checkbox" id="lockOn" ${state.locked ? 'checked' : ''}> Lock this world (only people who’ve been here can come back)</label>
+      ${(state.banned || []).length ? `<h3>Removed from this world</h3><div class="menuList">${state.banned.map(x => `<div class="btn listRow"><span>${esc(x.name)}</span><button type="button" class="btn small" data-unban="${esc(x.id)}">Let back in</button></div>`).join('')}</div>` : ''}` : ''}
+    <h3>People you’ve blocked</h3>${blocked.length ? `<div class="menuList">${blocked.map(id => `<div class="btn listRow"><span>${esc(names[id] || 'Someone')}</span><button type="button" class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`).join('')}</div>` : '<p class="fine">Nobody. Tap someone’s character to block or report them.</p>'}
+    <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
+    b.querySelector('#lockOn')?.addEventListener('change', e => conn.act({ type: 'lock', on: e.target.checked }));
+    b.querySelectorAll('[data-unban]').forEach(x => x.onclick = () => { conn.act({ type: 'unban', to: x.dataset.unban }); x.closest('.listRow').remove(); });
+    b.querySelectorAll('[data-unblock]').forEach(x => x.onclick = () => { setMuted(x.dataset.unblock, false); x.closest('.listRow').remove(); renderBoard(); });
+  });
+}
 function openThought() {
   dialog(`<h2>Share a thought</h2><p>It floats over your head for a little while.</p><input id="thoughtIn" maxlength="80" placeholder="Halfway through the draft…" autocomplete="off"><div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" id="okBtn" type="button">Float it</button></div>`, b => {
     const go = () => { const v = b.querySelector('#thoughtIn').value.trim(); if (v) conn.act({ type: 'thought', text: v }); dlg.close(); };
@@ -693,37 +822,71 @@ function openThought() {
   });
 }
 
-function openAvatar() {
+const ITEM_ICON = {
+  hat: { none: '○', leaf: '🌱', beanie: '🧶', flower: '🌸', cap: '🧢', cat: '🐱', bunny: '🐰', mushroom: '🍄', beret: '🎨', wizard: '🪄', laurel: '🌿', halo: '😇', crown: '👑' },
+  extra: { none: '○', glasses: '👓', backpack: '🎒', flowerpin: '🌼', scarf: '🧣', cape: '🦸', headphones: '🎧' },
+  pet: { none: '○', chick: '🐤', cat: '🐈', bunny: '🐇', fox: '🦊', sprite: '✨', owl: '🦉', turtle: '🐢', dragon: '🐉' },
+};
+const SHAPES = [['round', 'Round', '●'], ['tall', 'Tall', '▮'], ['tiny', 'Tiny', '•']];
+const FACES = [['happy', 'Happy', '◡'], ['sleepy', 'Sleepy', '‿'], ['wink', 'Wink', ';)'], ['cat', 'Whiskers', 'ω']];
+let avTab = 'look';
+function openAvatar(tab) {
+  if (tab) avTab = tab;
   const a = { ...profile.avatar };
   let name = profile.name || conn.user?.name || '';
-  const lv = myLevel().level, badges = myStats.badges || [];
-  const opt = (kind, c, label) => {
-    const open = isUnlocked(kind, c.id, lv, badges);
-    return `<button type="button" class="chip${open ? '' : ' locked'}" data-k="${kind}" data-v="${c.id}" aria-pressed="${c.id === a[kind]}" ${open ? '' : 'disabled'} title="${open ? '' : esc(unlockHint(c))}">${open ? '' : ICONS.lock}${esc(label ?? c.label)}${open ? '' : `<small>${esc(unlockHint(c))}</small>`}</button>`;
+  const lv = myLevel().level, badges = myStats.badges || [], xp = myStats.xp || 0;
+  const lockText = c => c.badge ? (BADGES.find(b => b.id === c.badge)?.text || 'Earn a milestone') : `Level ${c.level} · ${Math.max(0, xpForLevel(c.level) - xp)} XP to go`;
+  const tile = (kind, c) => {
+    const open = isUnlocked(kind, c.id, lv, badges), on = a[kind] === c.id;
+    const pct = !open && !c.badge ? Math.min(100, Math.round(xp / xpForLevel(c.level) * 100)) : 0;
+    return `<button type="button" class="tile${on ? ' on' : ''}${open ? '' : ' locked'}" data-k="${kind}" data-v="${c.id}" ${open ? '' : 'aria-disabled="true"'}>
+      <span class="tIcon">${ITEM_ICON[kind]?.[c.id] || '✿'}</span><span class="tName">${esc(c.id === 'none' ? 'None' : c.label)}</span>
+      ${open ? (c.level > 1 || c.badge ? '<span class="tNew">Unlocked</span>' : '') : `<span class="tLock">${ICONS.lock}${esc(lockText(c))}</span>${pct ? `<span class="tProg"><i style="width:${pct}%"></i></span>` : ''}`}</button>`;
   };
-  dialog(`<h2>Your character</h2>
-    <div class="preview"><canvas id="pv"></canvas></div>
-    <label class="field">Name<input id="avName" maxlength="24" value="${esc(name)}"></label>
-    <div class="field">Colour<div class="swatches">${COSMETICS.color.map(c => { const open = isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'disabled'} aria-label="${open ? 'Colour' : 'Unlocks at level ' + c.level}" title="${open ? '' : 'Level ' + c.level}"></button>`; }).join('')}</div></div>
-    <div class="field">Pet<div class="chips">${COSMETICS.pet.map(c => opt('pet', c)).join('')}</div></div>
-    <div class="field">Headwear<div class="chips">${COSMETICS.hat.map(c => opt('hat', c)).join('')}</div></div>
-    <div class="field">Accessory<div class="chips">${COSMETICS.extra.map(c => opt('extra', c)).join('')}</div></div>
-    <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim colour"></button>`).join('')}</div></div>
-    <div class="field">Shape<div class="chips">${[['round', 'Round'], ['tall', 'Tall'], ['tiny', 'Tiny']].map(([k, l]) => `<button type="button" class="chip" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}">${l}</button>`).join('')}</div></div>
-    <div class="field">Face<div class="chips">${[['happy', 'Happy'], ['sleepy', 'Sleepy'], ['wink', 'Wink'], ['cat', 'Whiskers']].map(([k, l]) => `<button type="button" class="chip" data-k="face" data-v="${k}" aria-pressed="${k === a.face}">${l}</button>`).join('')}</div></div>
-    <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="saveAv">Save</button></div>`, b => {
+  const count = kind => COSMETICS[kind].filter(c => c.id !== 'none' && isUnlocked(kind, c.id, lv, badges)).length;
+  const tabs = [['look', 'Look', ''], ['hat', 'Hats', count('hat')], ['extra', 'Extras', count('extra')], ['pet', 'Pets', count('pet')]];
+  const body = () => avTab === 'look' ? `
+      <label class="field">Name<input id="avName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
+      <div class="field">Colour<div class="swatches">${COSMETICS.color.map(c => { const open = isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'aria-disabled="true"'} aria-label="${open ? 'Colour' : 'Unlocks at level ' + c.level}" title="${open ? '' : 'Level ' + c.level}"></button>`; }).join('')}</div></div>
+      <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim colour"></button>`).join('')}</div></div>
+      <div class="field">Shape<div class="seg">${SHAPES.map(([k, l, i]) => `<button type="button" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}"><span>${i}</span>${l}</button>`).join('')}</div></div>
+      <div class="field">Face<div class="seg">${FACES.map(([k, l, i]) => `<button type="button" data-k="face" data-v="${k}" aria-pressed="${k === a.face}"><span>${i}</span>${l}</button>`).join('')}</div></div>`
+    : `<p class="tabHint">${avTab === 'pet' ? 'Pets follow you around the garden and curl up while you focus.' : avTab === 'hat' ? 'Tap to try one on. Locked ones show how to earn them.' : 'Little extras for your character.'}</p><div class="tiles">${COSMETICS[avTab].map(c => tile(avTab, c)).join('')}</div>`;
+  dialog(`<div class="avEditor">
+    <div class="avTop"><div class="preview"><canvas id="pv"></canvas></div>
+      <div class="avBar"><button type="button" class="icon round" id="avShuffle" aria-label="Surprise me" title="Surprise me">${ICONS.shuffle}</button>
+      <div class="avTabs" role="tablist">${tabs.map(([k, l, n]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === avTab}">${l}${n ? `<small>${n}</small>` : ''}</button>`).join('')}</div></div></div>
+    <div class="avBody" id="avBody">${body()}</div>
+    <div class="dlgFoot avFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="saveAv">Save</button></div></div>`, b => {
     try { preview = new AvatarPreview(b.querySelector('#pv')); preview.set(a); } catch { b.querySelector('.preview').hidden = true; }
-    b.querySelector('#avName').oninput = e => (name = e.target.value);
-    b.querySelectorAll('[data-k]:not([disabled])').forEach(el => el.onclick = () => {
-      a[el.dataset.k] = el.dataset.v;
-      b.querySelectorAll(`[data-k="${el.dataset.k}"]`).forEach(x => x.setAttribute('aria-pressed', x === el));
-      preview?.set(a); preview?.wave();
+    const wire = () => {
+      b.querySelector('#avName')?.addEventListener('input', e => (name = e.target.value));
+      b.querySelectorAll('#avBody [data-k]').forEach(el => el.onclick = () => {
+        if (el.getAttribute('aria-disabled') === 'true') { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); return; }
+        a[el.dataset.k] = el.dataset.v;
+        b.querySelectorAll(`#avBody [data-k="${el.dataset.k}"]`).forEach(x => { x.setAttribute('aria-pressed', x === el); x.classList.toggle('on', x === el); });
+        preview?.set(a); preview?.wave();
+      });
+    };
+    wire();
+    b.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => {
+      avTab = t.dataset.tab;
+      b.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === t));
+      b.querySelector('#avBody').innerHTML = body(); wire();
     });
+    b.querySelector('#avShuffle').onclick = () => {
+      const pick = (kind, list) => { const ok = list.filter(c => isUnlocked(kind, c.id, lv, badges)); return ok[Math.floor(Math.random() * ok.length)]?.id; };
+      for (const k of ['hat', 'extra', 'pet', 'color']) { const v = pick(k, COSMETICS[k]); if (v) a[k] = v; }
+      a.accent = ACCENTS[Math.floor(Math.random() * ACCENTS.length)];
+      a.shape = SHAPES[Math.floor(Math.random() * 3)][0]; a.face = FACES[Math.floor(Math.random() * 4)][0];
+      preview?.set(a); preview?.wave();
+      b.querySelector('#avBody').innerHTML = body(); wire();
+    };
     b.querySelector('#saveAv').onclick = () => {
       profile.avatar = cleanAvatar(a, lv, badges); profile.name = name.trim().slice(0, 24) || profile.name; saveProfile();
       if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: profile.name });
       else if (!$('lobby').hidden) showLobby();
-      dlg.close();
+      dlg.close(); toast('Looking good.');
     };
   });
 }
@@ -761,16 +924,141 @@ function openSound() {
     <label class="slider">Music<input type="range" min="0" max="1" step="0.05" value="${sound.musicVol}" id="musicVol"></label>
     <details class="mix"><summary>Fine-tune the mix</summary>
     ${[['ambience', 'World'], ['rain', 'Rain'], ['fire', 'Fireplace'], ['chimes', 'Chimes']].map(([k, l]) => `<label class="slider">${l}<input type="range" min="0" max="1" step="0.05" value="${L[k]}" data-k="${k}"></label>`).join('')}</details>
+    <label class="toggle"><input type="checkbox" id="pocketOn" ${(store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on' ? 'checked' : ''}> Keep playing when my screen is off</label>
     <label class="toggle"><input type="checkbox" id="lockOn" ${store.get('fg.lock') !== 'off' ? 'checked' : ''}> Show the timer on my lock screen</label>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
     const turnOn = () => { if (!sound.on) { sound.setOn(true); store.set('fg.sound', 'on'); b.querySelector('#sOn').checked = true; updateSoundBtn(); } };
-    b.querySelector('#sOn').onchange = e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); sound.setTheme(state?.theme || 'meadow'); };
-    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); sound.setMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelectorAll('[data-k]').forEach(r => (r.value = sound.levels[r.dataset.k])); });
-    b.querySelector('#musicVol').oninput = e => { turnOn(); sound.setMusicVol(+e.target.value); };
+    b.querySelector('#sOn').onchange = e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); sound.setTheme(state?.theme || 'meadow'); syncPocket(); };
+    b.querySelector('#pocketOn').onchange = e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); if (e.target.checked) toast('Your mood keeps playing when the screen is off.'); };
+    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); sound.setMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); syncPocket(); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelectorAll('[data-k]').forEach(r => (r.value = sound.levels[r.dataset.k])); });
+    b.querySelector('#musicVol').oninput = e => { turnOn(); sound.setMusicVol(+e.target.value); syncPocketSoon(); };
     b.querySelectorAll('[data-k]').forEach(r => r.oninput = () => { turnOn(); sound.setLevel(r.dataset.k, +r.value); });
     b.querySelector('#lockOn').onchange = e => { store.set('fg.lock', e.target.checked ? 'on' : 'off'); if (e.target.checked && state && state.phase !== 'idle') startLock(); else lock.stop(); };
   });
 }
+
+// ------------------------------------------------------- strict mode, tags, breathing
+let strict = store.get('fg.strict') === 'on', myTag = store.get('fg.tag') || '', hiddenAt = 0, strictAwaySec = 0, wiltedAt = 0, wiltedSecs = 0;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function renderModes() {
+  const t = TAGS.find(x => x.id === myTag);
+  $('tagChip').innerHTML = t ? `<span>${t.icon}</span>${esc(t.label)}` : '<span>🏷️</span>Add a tag';
+  $('tagChip').classList.toggle('on', !!t);
+  $('strictChip').innerHTML = `${ICONS.lock}${strict ? 'Strict on' : 'Strict mode'}`;
+  $('strictChip').classList.toggle('on', strict);
+}
+function setStrict(on) {
+  strict = on; store.set('fg.strict', on ? 'on' : 'off');
+  if (state) conn.act({ type: 'strict', on });
+  if (on && !isIOS() && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  if (on) requestWake();
+  renderModes();
+}
+function openStrict() {
+  dialog(`<h2>Strict mode</h2><p>Keep Bloomodoro open while you focus, face up next to you. The screen stays on.</p>
+    <ul class="rules"><li><b>15 seconds of grace</b> for a quick glance at something.</li><li><b>Leave for longer</b> (another app, or locking the phone) and your sprout wilts for that round: no plant and no XP. Friends keep going.</li><li><b>Five strict rounds</b> earn the Laurel crown.</li></ul>
+    ${isIOS() ? '<p class="fine">For a real lock on iPhone, turn on Guided Access in Settings › Accessibility, then triple-click the side button while Bloomodoro is open. It keeps you in this app until you triple-click again.</p>' : ''}
+    <div class="dlgFoot">${strict ? '<button class="btn" type="button" id="strictOff">Turn it off</button><button class="btn primary">Keep it on</button>' : '<button class="btn" value="no">Not now</button><button class="btn primary" type="button" id="strictOn">Turn on strict mode</button>'}</div>`, b => {
+    b.querySelector('#strictOn')?.addEventListener('click', () => { setStrict(true); dlg.close(); toast('Strict mode is on. Stay with it and your sprout grows.', 'warm'); });
+    b.querySelector('#strictOff')?.addEventListener('click', () => { setStrict(false); dlg.close(); toast('Strict mode is off.'); });
+  });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!state || state.phase !== 'focus' || !strict) return;
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!hiddenAt) return;
+  const secs = Math.round((Date.now() - hiddenAt) / 1000); hiddenAt = 0;
+  if (secs < 2) return;
+  strictAwaySec += secs;
+  sound.nudge(); navigator.vibrate?.(120);
+  toast(strictAwaySec > 15 ? `You were away for ${strictAwaySec}s, so this round won’t count for you. Stay for the next one.` : `Welcome back. ${15 - strictAwaySec}s of grace left this round.`, 'warm');
+});
+addEventListener('beforeunload', e => { if (strict && state?.phase === 'focus') { e.preventDefault(); e.returnValue = ''; } });
+
+function setTag(id) { myTag = id; store.set('fg.tag', id); if (state) conn.act({ type: 'tag', tag: id }); renderModes(); if (state) renderAim(state.members.find(m => m.id === me)); }
+function openTags() {
+  dialog(`<h2>What are you focusing on?</h2><p>Your tagged time adds up in Your journey, so you can see where it goes.</p>
+    <div class="tagGrid">${TAGS.map(t => `<button type="button" class="tagBtn" data-t="${t.id}" aria-pressed="${t.id === myTag}"><span>${t.icon}</span>${esc(t.label)}</button>`).join('')}</div>
+    <div class="dlgFoot"><button class="btn" type="button" id="tagNone">No tag</button><button class="btn primary">Done</button></div>`, b => {
+    b.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { setTag(x.dataset.t); dlg.close(); });
+    b.querySelector('#tagNone').onclick = () => { setTag(''); dlg.close(); };
+  });
+}
+
+let breatheTimer = 0;
+function openBreathe() {
+  const el = $('breathe'), c = el.querySelector('.brCircle');
+  el.hidden = false; clearTimeout(breatheTimer);
+  const steps = [['Breathe in', 4, 'in'], ['Hold', 4, 'hold'], ['Breathe out', 6, 'out']];
+  let i = 0, cycles = 0;
+  const next = () => {
+    if (el.hidden) return;
+    const [text, secs, cls] = steps[i % 3];
+    $('brText').textContent = text; c.style.transitionDuration = secs + 's'; c.dataset.s = cls;
+    i++; if (i % 3 === 0) cycles++;
+    if (cycles >= 5) { breatheTimer = setTimeout(() => { $('brText').textContent = 'Nice. Back to it when the break ends.'; c.dataset.s = 'out'; }, secs * 1000); return; }
+    breatheTimer = setTimeout(next, secs * 1000);
+  };
+  c.dataset.s = 'out'; requestAnimationFrame(() => requestAnimationFrame(next));
+}
+
+// --------------------------------------------------------------- quests
+function renderQuests() {
+  const box = $('questsBox'); if (!box || !conn.user) return;
+  const qs = questState(myStats, conn.user.id, dayKey());
+  const done = qs.filter(q => q.done).length;
+  box.innerHTML = `<h2>Today’s quests</h2><div class="quests">${qs.map(q => `<div class="quest${q.done ? ' done' : ''}"><span class="qCheck">${q.done ? '✓' : ''}</span><div class="qBody"><b>${esc(q.label)}</b><span class="qBar"><i style="width:${Math.round(q.cur / q.goal * 100)}%"></i></span></div><small>${q.done ? `+${QUEST_XP} XP` : `${q.cur} / ${q.goal}`}</small></div>`).join('')}</div>
+    <p class="fine">${done === qs.length ? 'All done for today. New quests tomorrow.' : `Each one is +${QUEST_XP} XP, and finishing all three adds ${QUEST_BONUS} more.`}</p>`;
+}
+
+// ------------------------------------------------------- add to Home Screen
+function standaloneMode() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone; }
+function maybeAskInstall() {
+  if (standaloneMode() || conn.mode !== 'live') return;
+  const last = +(store.get('fg.installAsk') || 0);
+  if (Date.now() - last < 4 * 86400000) return;
+  setTimeout(() => { if (dlg.open || $('lobby').hidden) return; store.set('fg.installAsk', String(Date.now())); openInstall(); }, 1800);
+}
+function openInstall() {
+  const ua = navigator.userAgent, ios = isIOS();
+  const safari = ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|GSA|Instagram|FBAN|FBAV/.test(ua) && /Version\//.test(ua);
+  let how;
+  if (installEvt) how = '<button class="btn primary wide" type="button" id="doInstall">Add Bloomodoro to this device</button>';
+  else if (ios && safari) how = `<ol class="steps"><li>Tap <span class="kbd">${ICONS.share} Share</span> in Safari’s toolbar</li><li>Scroll down and tap <span class="kbd">Add to Home Screen</span></li><li>Tap <span class="kbd">Add</span>. Bloomodoro now opens full screen, like an app</li></ol>`;
+  else if (ios) how = `<ol class="steps"><li>Open <b>${esc(location.host)}</b> in Safari</li><li>Tap <span class="kbd">${ICONS.share} Share</span>, then <span class="kbd">Add to Home Screen</span></li></ol>`;
+  else how = '<ol class="steps"><li>Open your browser’s menu (⋮)</li><li>Choose <span class="kbd">Install app</span> or <span class="kbd">Add to Home screen</span></li></ol>';
+  dialog(`<div class="installHead"><img src="icons/apple-touch-icon.png" alt="" class="appIcon"><div><h2>Make it an app</h2><p>Put Bloomodoro on your Home Screen. It opens full screen, keeps your sounds going and can alert you when friends pause.</p></div></div>${how}
+    <div class="dlgFoot"><button class="btn" value="no">Maybe later</button>${installEvt ? '' : '<button class="btn primary">Got it</button>'}</div>`, b => {
+    b.querySelector('#doInstall')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; dlg.close(); e.prompt(); });
+  });
+}
+
+// ------------------------------------------- pocket audio (keeps playing with the screen off)
+let pocketKey = '', pocketUrl = null, pocketJob = 0;
+const coarse = matchMedia('(pointer: coarse)').matches;
+const pocketWanted = () => sound.on && (store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on';
+lock.onchange = () => sound.setRecorded(!!pocketUrl && lock.playing() && lock.el.src === pocketUrl);
+async function syncPocket() {
+  if (!pocketWanted()) {
+    if (lock.el && lock.el.src === pocketUrl) { if (state && state.phase !== 'idle' && store.get('fg.lock') !== 'off') lock.setSource(null); else lock.pause(); }
+    sound.setRecorded(false); return;
+  }
+  const theme = sound.forceTheme || sound.theme || 'meadow';
+  const key = `${sound.mood}|${theme}|${sound.musicVol.toFixed(1)}`;
+  if (key !== pocketKey || !pocketUrl) {
+    pocketKey = key; const job = ++pocketJob;
+    let url = null;
+    try { url = await recordMood({ mood: sound.mood, theme, musicVol: sound.musicVol }); } catch (e) { console.warn('pocket', e); }
+    if (job !== pocketJob || !url) return;
+    const old = pocketUrl; pocketUrl = url;
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 4000);
+  }
+  if (!pocketWanted()) return;
+  lock.setSource(pocketUrl);
+  if (!lock.playing()) lock.play();
+}
+let pocketVolT = 0;
+const syncPocketSoon = () => { clearTimeout(pocketVolT); pocketVolT = setTimeout(syncPocket, 700); };
 
 // ------------------------------------------------------- board, friends, worlds
 function renderBoard() {
@@ -797,7 +1085,12 @@ function renderFriends() {
   const box = $('friendsBox'); if (!box || $('lobby').hidden) return;
   const { friends, requests } = friendsData;
   if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Tap someone’s name in a world to add them as a friend. You’ll see when they’re online and can hop into their world.</p>`; return; }
+  const wk = Date.now() - 7 * 86400000;
+  const myWeek = Math.round(Object.entries(myStats.days || {}).filter(([k]) => new Date(k + 'T12:00:00').getTime() > wk).reduce((a, [, v]) => a + v, 0));
+  const board = [...friends.map(f => ({ name: f.name, color: f.color, week: f.week || 0, streak: f.streak || 0 })), { name: 'You', color: profile.avatar?.color || '#f2a65a', week: myWeek, streak: streak(myStats), me: true }].sort((a, b) => b.week - a.week).slice(0, 6);
+  const hm = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
   box.innerHTML = `<h2>Friends</h2>
+    ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span><span class="face" style="background:${esc(r.color)}">${esc((r.name[0] || '?').toUpperCase())}</span><b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
     ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
     ${friends.sort((a, b) => b.online - a.online).map(f => `<div class="friend"><span class="face" style="background:${esc(f.color)}">${esc((f.name[0] || '?').toUpperCase())}</span><div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${f.online ? (f.roomName ? `In ${esc(f.roomName)}` : 'Online') : 'Away'} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small" data-join="${esc(f.roomId)}">Join</button>` : ''}</div>`).join('')}`;
   box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
@@ -828,8 +1121,8 @@ function renderTutorialBox() {
 }
 const COACH = [
   { text: 'This little one is you. Tap the ground to walk around.', until: 'move' },
-  { text: 'Type what you’re focusing on, then press Start focus. This warm-up round lasts just 1 minute.', until: 'start' },
-  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Send a reaction from the bar below.', until: 'react' },
+  { text: 'Tap 🎯 to set your aim, then press Start focus. This warm-up round lasts just 1 minute.', until: 'start' },
+  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Tap 😊 React below to cheer.', until: 'react' },
   { text: 'Lovely. Stay with it until the round ends to grow your first plant.', until: 'done' },
 ];
 function showCoach() {
@@ -868,6 +1161,12 @@ function weekData() {
   return out;
 }
 
+function tagRows(s) {
+  const rows = TAGS.map(t => ({ ...t, min: s.tags?.[t.id] || 0 })).filter(t => t.min > 0).sort((a, b) => b.min - a.min);
+  if (!rows.length) return '<h3>Where your time goes</h3><p class="fine">Tag a round (the 🏷️ button under the timer) to see where your focus goes.</p>';
+  const top = rows[0].min;
+  return `<h3>Where your time goes</h3><div class="tagRows">${rows.map(t => `<div class="tagRow"><span>${t.icon} ${esc(t.label)}</span><span class="tagBar"><i style="width:${Math.max(4, t.min / top * 100)}%"></i></span><b>${dur(t.min)}</b></div>`).join('')}</div>`;
+}
 function openJourney() {
   const s = myStats, lv = myLevel(), wk = weekData(), max = Math.max(30, ...wk.map(w => w.min));
   const today = s.days?.[dayKey()] || 0, goal = s.goal || 100;
@@ -882,6 +1181,8 @@ function openJourney() {
       <div><b>${s.plants || 0}</b><span>plants grown</span></div>
     </div>
     <div class="week">${wk.map(w => `<div class="${w.today ? 'today' : ''}"><i style="height:${Math.max(3, (w.min / max) * 100)}%" title="${w.min} min"></i>${esc(w.label)}</div>`).join('')}</div>
+    ${tagRows(s)}
+    ${s.strictRounds ? `<p class="fine">🔒 ${s.strictRounds} round${s.strictRounds === 1 ? '' : 's'} finished in strict mode.</p>` : ''}
     <h3>Milestones</h3>
     <div class="badges">${BADGES.map(b => { const has = (s.badges || []).includes(b.id); return `<div class="badge${has ? ' got' : ''}"><b>${esc(b.label)}</b><span>${esc(b.text)}</span>${rewardsFor(b.id).length ? `<em>${has ? 'Unlocked' : 'Unlocks'} ${esc(rewardsFor(b.id).map(r => r.label).join(', '))}</em>` : ''}</div>`; }).join('')}</div>
     <div id="shareOut"></div>
@@ -926,11 +1227,13 @@ function openMenu() {
       <button type="button" class="btn" id="mCheer">Cheer everyone on</button>
       <button type="button" class="btn" id="mUnlocks">What the garden grows next</button>
       ${state.hostId === me && !state.official ? `<button type="button" class="btn" id="mRename">Rename this garden</button><button type="button" class="btn" id="mPublic" ${!state.isPublic && myLevel().level < PUBLIC_WORLD_LEVEL ? 'disabled' : ''}>${state.isPublic ? 'Make this world private' : myLevel().level < PUBLIC_WORLD_LEVEL ? `List for everyone (opens at level ${PUBLIC_WORLD_LEVEL})` : 'List this world in community worlds'}</button>` : ''}
+      <button type="button" class="btn" id="mSafety">Safety${state.locked ? ' · locked' : ''}</button>
       <button type="button" class="btn" id="mAlerts">Get alerts when I’m away</button>
       ${'Notification' in window ? `<button type="button" class="btn" id="mNotify">${store.get('fg.notify') === 'on' ? 'Turn off nudge alerts' : 'Alert me when nudged'}</button>` : ''}
       ${!standalone ? `<button type="button" class="btn" id="mInstall">Add to Home Screen</button>` : ''}
     </div><div class="dlgFoot"><button class="btn primary">Close</button></div>`, b => {
-    b.querySelector('#mAvatar').onclick = openAvatar;
+    b.querySelector('#mAvatar').onclick = () => openAvatar();
+    b.querySelector('#mSafety').onclick = openSafety;
     b.querySelector('#mJourney').onclick = openJourney;
     b.querySelector('#mWorld')?.addEventListener('click', openWorlds);
     b.querySelector('#mTimer')?.addEventListener('click', openTimerSettings);
@@ -943,10 +1246,7 @@ function openMenu() {
       else { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); toast(p === 'granted' ? 'You’ll get an alert when someone nudges you.' : 'Alerts are blocked in this browser’s settings.'); }
       dlg.close();
     });
-    b.querySelector('#mInstall')?.addEventListener('click', () => {
-      if (installEvt) { installEvt.prompt(); installEvt = null; dlg.close(); return; }
-      dialog(`<h2>Add to Home Screen</h2><p>${ios ? 'In Safari, tap the Share button, then “Add to Home Screen”.' : 'In Chrome, open the ⋮ menu and choose “Install app” or “Add to Home screen”.'} It then opens full screen like an app.</p><div class="dlgFoot"><button class="btn primary">Got it</button></div>`);
-    });
+    b.querySelector('#mInstall')?.addEventListener('click', openInstall);
     b.querySelector('#mUnlocks').onclick = () => dialog(`<h2>What the garden grows next</h2><p>Every person in a round counts toward these.</p><div class="menuList">${LANDMARKS.map(l => `<div class="btn" style="justify-content:space-between;cursor:default"><span>${esc(l.label)}</span><span style="color:${state.garden.totalMin >= l.at ? '#3fa58f' : '#7a6156'}">${state.garden.totalMin >= l.at ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</span></div>`).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`);
   });
 }

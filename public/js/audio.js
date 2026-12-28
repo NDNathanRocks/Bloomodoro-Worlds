@@ -31,28 +31,39 @@ export class Sound {
     if (this.ctx) { this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    this.ctx = new AC();
-    this.master = this.ctx.createGain(); this.master.gain.value = this.on ? 0.9 : 0;
-    this.master.connect(this.ctx.destination);
+    this.build(new AC());
+    this.ambienceTimer = setInterval(() => this.sprinkle(), 220);
+    this.musicTimer = setInterval(() => this.schedule(), 100);
+  }
+
+  // Builds the sound graph on a live or an offline (recording) context.
+  build(ctx) {
+    this.ctx = ctx;
+    this.master = ctx.createGain(); this.master.gain.value = this.on ? 0.9 : 0;
+    this.master.connect(ctx.destination);
     this.noise = this.makeNoise();
     this.layers.wind = this.loop(this.filtered('lowpass', 420, 0.5), 0.18);
     this.layers.waves = this.loop(this.filtered('lowpass', 700, 0.7), 0, true);
     this.layers.rain = this.loop(this.filtered('highpass', 1200, 0.3), 0);
-    this.layers.fire = this.ctx.createGain(); this.layers.fire.gain.value = 0; this.layers.fire.connect(this.master);
+    this.layers.fire = ctx.createGain(); this.layers.fire.gain.value = 0; this.layers.fire.connect(this.master);
     this.layers.fireBed = this.loop(this.filtered('lowpass', 180, 1), 0);
     this.layers.brown = this.loop(this.filtered('lowpass', 260, 0.4), 0);
-    this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = this.musicVol * 0.5;
-    const warm = this.ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 2200;
+    this.musicBus = ctx.createGain(); this.musicBus.gain.value = this.musicVol * 0.5;
+    const warm = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 2200;
     this.musicBus.connect(warm); warm.connect(this.master);
-    this.ambienceTimer = setInterval(() => this.sprinkle(), 220);
-    this.nextNote = this.ctx.currentTime + 0.2; this.step = 0;
-    this.musicTimer = setInterval(() => this.schedule(), 100);
+    this.nextNote = ctx.currentTime + 0.2; this.step = 0;
     this.apply();
   }
+  // the time "now": the live clock, or the moment being recorded
+  T() { return this.offT ?? this.ctx.currentTime; }
+
+  // While a recorded loop plays (so sound carries on with the screen off),
+  // the live layers step aside and only short effects play live.
+  setRecorded(on) { this.recorded = on; this.apply(); }
 
   // ------------------------------------------------------------ music
   schedule() {
-    if (!this.on || !this.ctx || !this.music || this.music === 'brown') { this.nextNote = this.ctx ? this.ctx.currentTime + 0.1 : 0; return; }
+    if (!this.on || !this.ctx || !this.music || this.music === 'brown' || this.recorded) { this.nextNote = this.ctx ? this.ctx.currentTime + 0.1 : 0; return; }
     const c = this.ctx;
     while (this.nextNote < c.currentTime + 0.3) {
       if (this.music === 'lofi') this.lofiStep(this.nextNote, this.step);
@@ -135,7 +146,8 @@ export class Sound {
   apply() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, L = this.levels, th = this.forceTheme || this.theme;
-    const set = (g, v) => g && g.gain.setTargetAtTime(v, t, 0.6);
+    const mute = this.recorded ? 0 : 1;
+    const set = (g, v) => g && g.gain.setTargetAtTime(v * mute, t, 0.6);
     set(this.layers.wind, L.ambience * (th === 'frost' ? 0.5 : th === 'dunes' ? 0.45 : th === 'tide' ? 0.12 : 0.2));
     set(this.layers.waves, L.ambience * (th === 'tide' ? 0.9 : 0));
     set(this.layers.rain, L.rain * 0.35);
@@ -152,7 +164,7 @@ export class Sound {
 
   // little events sprinkled over time: crackles, birds, wind chimes, drips
   sprinkle() {
-    if (!this.on || !this.ctx) return;
+    if (!this.on || !this.ctx || this.recorded) return;
     const L = this.levels, th = this.forceTheme || this.theme;
     const fire = L.fire + (th === 'frost' ? L.ambience * 0.5 : 0);
     if (fire > 0.02 && Math.random() < 0.55) this.crackle(fire);
@@ -162,7 +174,7 @@ export class Sound {
   }
 
   crackle(v) {
-    const c = this.ctx, t = c.currentTime;
+    const c = this.ctx, t = this.T();
     const src = c.createBufferSource(); src.buffer = this.noise;
     const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1500 + Math.random() * 3000; f.Q.value = 2;
     const g = c.createGain(); g.gain.setValueAtTime(0.4 * v * Math.random(), t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03 + Math.random() * 0.05);
@@ -170,14 +182,14 @@ export class Sound {
   }
 
   drip(v) {
-    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    const c = this.ctx, t = this.T(), o = c.createOscillator(), g = c.createGain();
     o.frequency.setValueAtTime(1800 + Math.random() * 1500, t); o.frequency.exponentialRampToValueAtTime(600, t + 0.05);
     g.gain.setValueAtTime(0.03 * v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
     o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.08);
   }
 
   bird() {
-    const c = this.ctx, t0 = c.currentTime, base = 2600 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 4);
+    const c = this.ctx, t0 = this.T(), base = 2600 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 4);
     for (let i = 0; i < n; i++) {
       const t = t0 + i * 0.13, o = c.createOscillator(), g = c.createGain();
       o.type = 'sine'; o.frequency.setValueAtTime(base, t); o.frequency.exponentialRampToValueAtTime(base * (1.3 + Math.random() * 0.4), t + 0.07);
@@ -188,7 +200,7 @@ export class Sound {
 
   tone(freq, vol, len, type = 'sine', when = 0) {
     if (!this.ctx || !this.on) return;
-    const c = this.ctx, t = c.currentTime + when;
+    const c = this.ctx, t = this.T() + when;
     for (const [mult, amp] of [[1, 1], [2, 0.25], [3.01, 0.08]]) {
       const o = c.createOscillator(), g = c.createGain();
       o.type = type; o.frequency.value = freq * mult;
@@ -209,6 +221,50 @@ export class Sound {
   tick() { this.tone(1200, 0.015, 0.05, 'sine'); }
 }
 
+// Records a seamless loop of a mood (ambience and music) into a small audio
+// file. A phone keeps playing an audio file with the screen off, while live
+// Web Audio stops, so this is how the ambience carries on in your pocket.
+export async function recordMood({ mood, theme, musicVol = 0.6, secs = 48 }) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC) return null;
+  const rate = 22050, fade = 4, total = secs + fade;
+  const ctx = new OAC(2, Math.ceil(total * rate), rate);
+  const s = new Sound(); s.on = true; s.theme = theme; s.musicVol = musicVol; s.setMood(mood); s.build(ctx);
+  s.master.gain.value = 0.9;
+  for (let t = 0; t < total; t += 0.22) { s.offT = t; s.sprinkle(); }
+  if (s.music && s.music !== 'brown') {
+    s.nextNote = 0.2; s.step = 0;
+    while (s.nextNote < total) {
+      if (s.music === 'lofi') s.lofiStep(s.nextNote, s.step);
+      else if (s.music === 'piano') s.pianoStep(s.nextNote, s.step);
+      else if (s.music === 'pad') s.padStep(s.nextNote, s.step);
+      const beat = s.music === 'lofi' ? 60 / 72 / 2 : 0.5;
+      s.nextNote += beat * (s.music === 'lofi' && s.step % 2 === 0 ? 1.12 : s.music === 'lofi' ? 0.88 : 1);
+      s.step++;
+    }
+  }
+  s.offT = null;
+  const buf = await ctx.startRendering();
+  // blend the tail into the start so the loop has no seam
+  const n = Math.floor(secs * rate), f = Math.floor(fade * rate), chans = [];
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c), out = new Float32Array(n);
+    out.set(d.subarray(0, n));
+    for (let i = 0; i < f; i++) { const k = i / f; out[i] = d[n + i] * (1 - k) + d[i] * k; }
+    chans.push(out);
+  }
+  return wavUrl(chans, rate);
+}
+function wavUrl(chans, rate) {
+  const n = chans[0].length, nc = chans.length, buf = new ArrayBuffer(44 + n * nc * 2), v = new DataView(buf);
+  const w = (o, str) => [...str].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * nc * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, nc, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * nc * 2, true); v.setUint16(32, nc * 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * nc * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < nc; c++) { const x = Math.max(-1, Math.min(1, chans[c][i])); v.setInt16(o, x * 0x7fff, true); o += 2; }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
 // Shows the timer on the lock screen and in the phone's media controls while a
 // round runs. It plays a near-silent clip, because phones only show controls
 // for something that is playing. This is the closest a web app gets to a
@@ -223,10 +279,22 @@ export class LockScreen {
     for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round((Math.random() - 0.5) * 6), true); // too quiet to hear
     return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
   }
-  start(handlers) {
+  // src: a recorded ambience loop, or nothing for the near-silent clip
+  setSource(src) {
+    const want = src || (this.silent ||= this.clip());
+    if (!this.el) {
+      this.el = new Audio(); this.el.loop = true; this.el.setAttribute('playsinline', ''); this.el.preload = 'auto';
+      for (const ev of ['playing', 'pause', 'ended', 'emptied']) this.el.addEventListener(ev, () => this.onchange?.());
+    }
+    if (this.el.src !== want) { const was = !this.el.paused; this.el.src = want; if (was) this.el.play().catch(() => {}); }
+  }
+  playing() { return !!this.el && !this.el.paused; }
+  play() { if (!this.el) return; this.el.play().then(() => { this.on = true; }).catch(() => {}); }
+  pause() { if (this.el) this.el.pause(); this.on = false; }
+  start(src, handlers) {
+    this.setSource(src ?? (this.el?.src || null));
+    this.play();
     if (!('mediaSession' in navigator)) return;
-    if (!this.el) { this.el = new Audio(this.clip()); this.el.loop = true; this.el.setAttribute('playsinline', ''); }
-    this.el.play().then(() => { this.on = true; }).catch(() => {});
     for (const [k, fn] of Object.entries(handlers || {})) { try { navigator.mediaSession.setActionHandler(k, fn); } catch {} }
   }
   stop() { if (this.el) this.el.pause(); this.on = false; try { navigator.mediaSession.playbackState = 'none'; } catch {} }

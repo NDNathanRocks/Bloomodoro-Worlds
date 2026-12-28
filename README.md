@@ -98,3 +98,13 @@ around a minute. Live rooms keep it awake while people are focusing.
 - `public/js/progression.js`: levels, XP, cosmetics, pets, milestones
 - `public/js/world.js`: the three.js worlds, plants, landmarks, characters and pets
 - `public/js/main.js`: screens and controls · `audio.js`: sounds · `net.js` / `demo.js`: connections
+
+## v5: focus tools, safety and a friendlier social bar
+
+- **Character editor**: tabs for Look, Hats, Extras and Pets, a big live preview, item tiles that show what you're wearing, locks that say how far away they are, and a Surprise me button.
+- **Keeps playing with the screen off**: your sound mood is recorded into a loop the phone plays like music, so ambience continues when the phone is locked.
+- **Strict mode**: 15 seconds of grace, then your sprout wilts for that round (no plant, no XP). A push alert reminds you to come back. On iPhone, Guided Access gives a real lock.
+- **Add to Home Screen** prompt with step-by-step help for iPhone and Android.
+- **Daily quests**, **focus tags** ("where your time goes"), a **friends weekly leaderboard**, a **streak chip** and a **breathing exercise** on breaks.
+- **Social bar**: React (emoji in Cheer, Kind, Calm and Feels groups plus Recent), Emote (your character acts it out), Thought (a bubble with quick ideas) and Aim (your goal and tag for the round, and what everyone else is working on).
+- **Safety**: rate limits per network, bot checks on sign-up, socket origin checks and connection caps, longer world codes and cut-offs for code guessing, strict security headers (CSP, no framing, HSTS), reserved names, put-down and threat detection, look-alike letter tricks caught, slow mode for brand-new players in open worlds, block, report (several reports remove someone for an hour), host remove or ban, and locked worlds.

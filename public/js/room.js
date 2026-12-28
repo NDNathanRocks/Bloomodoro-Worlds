@@ -3,7 +3,7 @@
 // absolute `endsAt` time, and every client counts down to that same moment.
 // That is what keeps a group in step even when a phone sleeps or a tab lags.
 
-import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL } from './progression.js';
+import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
 
 export const THEMES = ['meadow', 'frost', 'dunes', 'tide'];
@@ -58,7 +58,10 @@ function hashStr(str) {
   return h >>> 0;
 }
 
-const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public']);
+export const STRICT_GRACE = 15000;
+const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
+export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
+const REPORTS_TO_REMOVE = 3, REPORT_WINDOW = 30 * 60000, REMOVE_FOR = 60 * 60000;
 
 export class RoomCore {
   constructor({ id, name, theme, now = Date.now, saved = null, hostId = '', isPublic = false, official = null }) {
@@ -82,6 +85,10 @@ export class RoomCore {
     this.official = official;       // { prompt } for built-in community worlds, which run themselves
     this.board = [];                // community board posts
     this.pausedBy = '';
+    this.bans = {};                 // userId -> until (ms), Infinity-like 0 means for good
+    this.locked = false;            // host closed the door: only people already here can come back
+    this.allow = [];                // who may rejoin a locked world
+    this.reports = {};              // reported userId -> [{by, at}]
     if (saved) this.load(saved);
     else this.garden.plants = [ // a few sprouts so a new garden isn't bare
       { id: 'start-1', kind: 'tulip', x: 2.4, z: 1.1, g: 0.1, owner: 'garden', color: '#ffb3c7', at: 0 },
@@ -92,7 +99,7 @@ export class RoomCore {
 
   // --- persistence -------------------------------------------------------
   save() {
-    return { id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40) };
+    return { id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60) };
   }
   load(s) {
     this.name = clean(s.name, 40) || this.name;
@@ -102,6 +109,8 @@ export class RoomCore {
     if (s.isPublic != null) this.isPublic = !!s.isPublic;
     if (s.official) this.official = s.official;
     if (Array.isArray(s.board)) this.board = s.board.slice(0, 40);
+    if (s.bans && typeof s.bans === 'object') this.bans = s.bans;
+    this.locked = !!s.locked; this.allow = Array.isArray(s.allow) ? s.allow : [];
     if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0 };
   }
 
@@ -115,17 +124,39 @@ export class RoomCore {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings,
       phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft,
       round: this.round, startedBy: this.startedBy, version: this.version, serverNow: this.now(),
-      hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, board: this.board.filter(p => !p.hidden).slice(0, 30).map(({ reports, ...p }) => p),
+      hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, locked: this.locked,
+      banned: Object.keys(this.bans).filter(id => this.isBanned(id)).slice(0, 30).map(id => ({ id, name: this.banNames?.[id] || 'Someone' })), board: this.board.filter(p => !p.hidden).slice(0, 30).map(({ reports, ...p }) => p),
       garden: this.garden,
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
-        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '',
+        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, tag: m.tag || '',
       })),
     };
   }
 
   // --- members ----------------------------------------------------------
+  isBanned(id) { const u = this.bans[id]; if (u == null) return false; if (u === 0 || u > this.now()) return true; delete this.bans[id]; return false; }
+  open() { return !!(this.official || this.isPublic); }
+  // Why someone can't come in, or '' if they can.
+  canJoin(id) {
+    if (this.isBanned(id)) return 'You can’t join this world.';
+    if (this.members.get(id)?.online || this.members.has(id)) return '';
+    if (this.locked && id !== this.hostId && !this.allow.includes(id)) return 'The host has locked this world, so new people can’t join right now.';
+    const online = [...this.members.values()].filter(m => m.online).length;
+    if (online >= (this.open() ? MAX_MEMBERS_OPEN : MAX_MEMBERS)) return 'This world is full right now. Try again in a bit.';
+    return '';
+  }
+  remove(id, why) {
+    const m = this.members.get(id); if (!m) return;
+    this.members.delete(id);
+    this.allow = this.allow.filter(x => x !== id);
+    this.emit('kick', { id, text: why });
+    this.emit('fx', { kind: 'system', text: `${m.name} was removed from the world`, at: this.now() });
+    if (this.hostId === id && !this.official) this.hostId = '';
+    this.changed();
+  }
   join(user) {
+    if (this.canJoin(user.id)) return null;
     let m = this.members.get(user.id);
     const fresh = !m;
     if (!m) {
@@ -139,6 +170,10 @@ export class RoomCore {
     m.avatar = cleanAvatar(user.avatar, m.level, m.badges);
     m.online = true;
     m.leftAt = 0;
+    m.newbie = !!user.newbie;
+    m.blocked = new Set(Array.isArray(user.blocked) ? user.blocked.slice(0, 300) : []);
+    if (!this.allow.includes(m.id)) this.allow.push(m.id);
+    if (m.awaySince) { m.awayMs = (m.awayMs || 0) + (this.now() - m.awaySince); m.awaySince = 0; }
     m.hidden = false;
     m.status = this.phase === 'focus' && !this.pausedLeft ? 'focusing' : 'here';
     if (!this.hostId && !this.official) this.hostId = m.id;
@@ -186,12 +221,21 @@ export class RoomCore {
     this.pausedBy = '';
     this.endsAt = this.now() + this.phaseLength();
     this.startedBy = by || '';
-    for (const m of this.members.values()) if (m.online) m.status = phase === 'focus' ? 'focusing' : 'break';
+    for (const m of this.members.values()) {
+      if (m.online) m.status = phase === 'focus' ? 'focusing' : 'break';
+      m.awayMs = 0; m.awaySince = m.hidden ? this.now() : 0; m.warned = false;
+    }
   }
+  // how long someone has been out of the app this round
+  awayFor(m, t = this.now()) { return (m.awayMs || 0) + (m.awaySince ? t - m.awaySince : 0); }
 
   finishFocus() {
     const minutes = this.settings.focusMin;
-    const present = [...this.members.values()].filter(m => m.online && m.status !== 'away');
+    const t = this.now();
+    // strict mode: leaving the app for more than 15 seconds wilts your sprout this round
+    const wilted = [...this.members.values()].filter(m => m.online && m.strict && this.awayFor(m, t) > STRICT_GRACE);
+    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(this.awayFor(m, t) / 1000), at: t });
+    const present = [...this.members.values()].filter(m => m.online && m.status !== 'away' && !wilted.includes(m));
     this.garden.totalMin += minutes * Math.max(1, present.length);
     this.garden.sessions += 1;
     const r = rng(hashStr(this.id) + this.garden.sessions * 7919);
@@ -214,7 +258,7 @@ export class RoomCore {
       m.todayMin = (m.todayMin || 0) + minutes;
     }
     for (const m of present) m.intent = '';
-    this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id });
+    this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id, strict: present.filter(m => m.strict).map(m => m.id), tags: Object.fromEntries(present.map(m => [m.id, m.tag || ''])) });
     this.emit('fx', { kind: 'system', text: `Focus round done. ${present.length > 1 ? `${present.length} of you` : 'You'} grew the garden.`, at: this.now(), chime: 'done' });
   }
 
@@ -272,7 +316,9 @@ export class RoomCore {
     }
     if (where === 'chat' || where === 'board') {
       m.sent = (m.sent || []).filter(x => t - x < 15000);
-      const cap = where === 'board' ? 2 : 6;
+      const slow = m.newbie && this.open();
+      if (slow && where === 'board') return deny('New players can post on the board once they reach level 2. Finish a round first.');
+      const cap = where === 'board' ? 2 : slow ? 2 : 6;
       if (m.sent.length >= cap) return deny('Slow down a little. You can send more in a few seconds.');
       const key = r.text.toLowerCase();
       if (m.lastText === key && t - (m.lastTextAt || 0) < 60000) return deny('You just sent that.');
@@ -280,6 +326,9 @@ export class RoomCore {
     }
     return r.text;
   }
+
+  // one gesture per target per window, so nobody can be pinged over and over
+  cool(m, key, ms) { const t = this.now(); m.cools = m.cools || {}; if (t - (m.cools[key] || 0) < ms) return false; m.cools[key] = t; return true; }
 
   // --- actions from members -----------------------------------------------
   act(userId, msg = {}) {
@@ -293,7 +342,7 @@ export class RoomCore {
     switch (msg.type) {
       case 'askPause': {
         const h = this.members.get(this.hostId);
-        if (h && h.id !== m.id) this.emit('fx', { kind: 'askPause', from: m.id, name: m.name, to: h.id, at: t });
+        if (h && h.id !== m.id && !h.blocked?.has(m.id) && this.cool(m, 'askPause', 30000)) this.emit('fx', { kind: 'askPause', from: m.id, name: m.name, to: h.id, at: t });
         break;
       }
       case 'transfer': {
@@ -387,10 +436,20 @@ export class RoomCore {
         if (msg.name && clean(msg.name, 24) !== m.name) { const n = this.speak(m, clean(msg.name, 24), 'name', t); if (n) m.name = n; }
         this.changed();
         break;
+      case 'strict':
+        m.strict = !!msg.on; this.changed();
+        break;
+      case 'tag':
+        m.tag = TAGS.some(x => x.id === msg.tag) ? msg.tag : ''; this.changed();
+        break;
       case 'mood':
         m.mood = clean(msg.mood, 4); this.changed();
         break;
       case 'away': // tab hidden or back
+        if (!!msg.away !== !!m.hidden) {
+          if (msg.away) m.awaySince = t;
+          else if (m.awaySince) { m.awayMs = (m.awayMs || 0) + (t - m.awaySince); m.awaySince = 0; }
+        }
         m.hidden = !!msg.away;
         if (this.phase === 'focus') { m.status = msg.away ? 'away' : 'focusing'; this.changed(); }
         break;
@@ -405,9 +464,34 @@ export class RoomCore {
         m.intent = raw ? (this.speak(m, raw, 'intent', t) || '') : ''; this.changed();
         break;
       }
+      case 'kick': case 'ban': {
+        const to = this.members.get(msg.to);
+        if (!to || to.id === m.id) break;
+        this.banNames = { ...(this.banNames || {}), [to.id]: to.name };
+        this.bans[to.id] = msg.type === 'ban' ? 0 : t + 10 * 60000;
+        this.remove(to.id, msg.type === 'ban' ? 'The host removed you from this world.' : 'The host asked you to leave this world for now.');
+        break;
+      }
+      case 'unban': delete this.bans[msg.to]; this.changed(); break;
+      case 'lock': this.locked = !!msg.on; this.emit('fx', { kind: 'system', text: this.locked ? 'The host locked the world. Only people who’ve been here can join.' : 'The world is open to anyone with the link again.', at: t }); this.changed(); break;
+      case 'report': {
+        const to = this.members.get(msg.to);
+        if (!to || to.id === m.id) break;
+        const list = (this.reports[to.id] || []).filter(r => t - r.at < REPORT_WINDOW && r.by !== m.id);
+        list.push({ by: m.id, at: t, why: clean(msg.why, 40) });
+        this.reports[to.id] = list;
+        m.blocked = m.blocked || new Set(); m.blocked.add(to.id);
+        this.emit('fx', { kind: 'reported', to: m.id, name: to.name, at: t });
+        if (this.hostId && this.hostId !== to.id && !this.official) this.emit('fx', { kind: 'reportHost', to: this.hostId, name: to.name, uid: to.id, count: list.length, at: t });
+        // several different people reporting the same person removes them for an hour
+        const need = this.open() ? REPORTS_TO_REMOVE : 2;
+        if (list.length >= need && to.id !== this.hostId) { this.bans[to.id] = t + REMOVE_FOR; this.banNames = { ...(this.banNames || {}), [to.id]: to.name }; delete this.reports[to.id]; this.remove(to.id, 'A few people reported you, so you’ve been removed from this world for an hour.'); }
+        break;
+      }
+      case 'block': { m.blocked = m.blocked || new Set(); msg.on ? m.blocked.add(String(msg.to)) : m.blocked.delete(String(msg.to)); break; }
       case 'highfive': {
         const to = this.members.get(msg.to);
-        if (to && to.id !== m.id) this.emit('fx', { kind: 'highfive', from: m.id, to: to.id, name: m.name, toName: to.name, at: t });
+        if (to && to.id !== m.id && !to.blocked?.has(m.id) && this.cool(m, 'hf' + to.id, 3000)) this.emit('fx', { kind: 'highfive', from: m.id, to: to.id, name: m.name, toName: to.name, at: t });
         break;
       }
       case 'react':
@@ -432,7 +516,7 @@ export class RoomCore {
       }
       case 'nudge': {
         const to = this.members.get(msg.to);
-        if (to && to.id !== m.id) this.emit('fx', { kind: 'nudge', from: m.id, name: m.name, to: to.id, toName: to.name, at: t });
+        if (to && to.id !== m.id && !to.blocked?.has(m.id) && this.cool(m, 'nudge' + to.id, 60000)) this.emit('fx', { kind: 'nudge', from: m.id, name: m.name, to: to.id, toName: to.name, at: t });
         break;
       }
       case 'cheerAll':
@@ -443,13 +527,20 @@ export class RoomCore {
 }
 
 // After a finished round: add minutes and XP, check milestones and unlocks.
-export function creditRound(stats, { minutes, groupSize, day, localHour }) {
+export function creditRound(stats, { minutes, groupSize, day, localHour, strict = false, tag = '', uid = '' }) {
   const fromLevel = levelFromXp(stats.xp || 0), fromBadges = [...(stats.badges || [])];
   addFocus(stats, minutes, day);
   stats.xp = (stats.xp || 0) + xpFor(minutes, groupSize);
+  if (strict) stats.strictRounds = (stats.strictRounds || 0) + 1;
+  if (tag) { stats.tags = { ...(stats.tags || {}) }; stats.tags[tag] = (stats.tags[tag] || 0) + minutes; bumpDaily(stats, day, 'tagged'); }
+  bumpDaily(stats, day, 'rounds');
+  if (groupSize > 1) bumpDaily(stats, day, 'together');
+  if (strict) bumpDaily(stats, day, 'strict');
+  if (localHour < 12 && localHour >= 4) bumpDaily(stats, day, 'morning');
+  const quests = uid ? claimQuests(stats, uid, day) : { fresh: [], xp: 0 };
   stats.badges = checkBadges(stats, { groupSize, localHour, todayMin: stats.days[day] || 0, streakDays: streak(stats, day) });
   const toLevel = levelFromXp(stats.xp);
-  return { fromLevel, toLevel, newBadges: stats.badges.filter(b => !fromBadges.includes(b)), unlocks: newUnlocks(fromLevel, toLevel, fromBadges, stats.badges) };
+  return { fromLevel, toLevel, newBadges: stats.badges.filter(b => !fromBadges.includes(b)), unlocks: newUnlocks(fromLevel, toLevel, fromBadges, stats.badges), quests };
 }
 
 // Personal stats, kept per person (server store, or this browser in demo mode).

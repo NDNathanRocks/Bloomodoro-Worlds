@@ -7,8 +7,8 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound } from './public/js/room.js';
-import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT } from './public/js/progression.js';
+import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak } from './public/js/room.js';
+import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
 import { openStore } from './store.js';
 import webpush from 'web-push';
@@ -81,12 +81,54 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '20kb' }));
-app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); res.set('Referrer-Policy', 'strict-origin-when-cross-origin'); next(); });
+// Security headers: no framing (clickjacking), a strict content policy, HTTPS only.
+const importMap = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1] || '';
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' 'sha256-${crypto.createHash('sha256').update(importMap).digest('base64')}' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client`,
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+  "img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com",
+  "media-src 'self' blob: data:",
+  "font-src 'self'",
+  "connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://accounts.google.com/gsi/ blob: data:",
+  "frame-src https://accounts.google.com/gsi/",
+  "worker-src 'self'",
+  "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.set('X-Frame-Options', 'DENY');
+  res.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  if (req.secure || req.get('x-forwarded-proto') === 'https') res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/')) res.set('Content-Security-Policy', CSP);
+  next();
+});
+
+// Per-address rate limits, so nobody can flood sign-ups or the API with bots.
+const hits = new Map();
+function rate(key, max, windowMs) {
+  const now = Date.now(), h = hits.get(key);
+  if (!h || now - h.start > windowMs) { hits.set(key, { start: now, n: 1 }); return true; }
+  h.n++; return h.n <= max;
+}
+setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now - h.start > 3600000) hits.delete(k); }, 600000).unref();
+const ipOf = req => req.ip || req.socket?.remoteAddress || '?';
+const limit = (name, max, windowMs) => (req, res, next) => rate(`${name}:${ipOf(req)}`, max, windowMs) ? next() : res.status(429).json({ error: 'Too many tries from this network. Please wait a few minutes.' });
+app.use('/api/', limit('api', 120, 60000));
+// Only accept API writes from our own pages (stops other sites posting on someone's behalf).
+app.use('/api/', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  const o = req.get('origin');
+  if (o && new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Not allowed.' });
+  next();
+});
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'Something went wrong on the server.' }); });
 
 app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, live: true, store: store.kind }));
 
-app.post('/api/auth/google', wrap(async (req, res) => {
+app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, res) => {
   if (!google) return res.status(400).json({ error: 'Google sign-in is not set up on this server yet.' });
   let p;
   try { p = (await google.verifyIdToken({ idToken: req.body?.credential, audience: GOOGLE_CLIENT_ID })).getPayload(); }
@@ -103,13 +145,17 @@ app.post('/api/auth/google', wrap(async (req, res) => {
   res.json({ token: sign({ id: u.id, kind: 'google', iat: Date.now() }), user: publicUser(u) });
 }));
 
-app.post('/api/auth/guest', wrap(async (req, res) => {
+app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res) => {
   const prev = verify(req.body?.token);
+  // simple bot checks: a hidden field people never fill, and a form filled in impossibly fast
+  if (!prev && (req.body?.website || (req.body?.ms != null && +req.body.ms < 700))) return res.status(400).json({ error: 'Please try that again.' });
+  if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
   const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
   const nm = moderate(String(req.body?.name || 'Friend').slice(0, 24), { where: 'name' });
   if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
   const u = await userRecord(id, { name: nm.text });
   if (prev && u.name !== nm.text) u.name = nm.text;
+  if (!u.created) u.created = Date.now();
   store.putUser(u);
   res.json({ token: prev ? req.body.token : sign({ id, kind: 'guest', iat: Date.now() }), user: publicUser(u) });
 }));
@@ -141,7 +187,7 @@ app.get('/api/worlds', wrap(async (req, res) => {
 }));
 
 app.get('/api/push/key', (req, res) => res.json({ key: vapid.publicKey }));
-app.post('/api/push/subscribe', wrap(async (req, res) => {
+app.post('/api/push/subscribe', limit('push', 20, 10 * 60000), wrap(async (req, res) => {
   const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
   const sub = req.body?.subscription;
   if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) return res.status(400).json({ error: 'That alert setup looks incomplete.' });
@@ -163,13 +209,24 @@ app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeader
 
 // ---------------------------------------------------------------- rooms
 const server = createServer(app);
-const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000, maxHttpBufferSize: 1e5 });
+const ipSockets = new Map();
+const io = new Server(server, {
+  pingInterval: 10000, pingTimeout: 20000, maxHttpBufferSize: 2e4,
+  // only our own pages may open a live connection, and one network can't open hundreds
+  allowRequest(req, cb) {
+    const o = req.headers.origin;
+    try { if (o && new URL(o).host !== req.headers.host) return cb('origin', false); } catch { return cb('origin', false); }
+    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+    if ((ipSockets.get(ip) || 0) >= 30 || !rate('sock:' + ip, 60, 60000)) return cb('busy', false);
+    cb(null, true);
+  },
+});
 const rooms = new Map();
 
 async function newRoomId() {
   const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
   for (;;) {
-    const id = Array.from(crypto.randomBytes(6), b => abc[b % abc.length]).join('');
+    const id = Array.from(crypto.randomBytes(8), b => abc[b % abc.length]).join('');
     if (!rooms.has(id) && !(await store.getRoom(id))) return id;
   }
 }
@@ -193,6 +250,7 @@ async function getRoom(id, create = null) {
       else if (data.kind === 'askPause') pushTo(data.to, { title: `${data.name} asked to pause`, body: 'Open the garden to pause for everyone.', url: '/?room=' + room.id }).catch(() => {});
     }
     else if (type === 'move') io.to(id).emit('move', data);
+    else if (type === 'kick') for (const s of socketsOf(id, data.id)) { s.emit('kicked', { text: data.text }); s.leave(id); s.data.kickedFrom = id; }
     else if (type === 'focusDone') creditFocus(room, data).catch(e => console.error('credit', e));
   });
   if (!saved) store.putRoom(room.save());
@@ -216,13 +274,13 @@ async function canListPublic(user, except) {
 const localTime = offsetMin => new Date(Date.now() - (offsetMin || 0) * 60000);
 const socketsOf = (roomId, uid) => [...(io.sockets.adapter.rooms.get(roomId) || [])].map(s => io.sockets.sockets.get(s)).filter(s => s?.data.userId === uid);
 
-async function creditFocus(room, { minutes, members, groupSize }) {
+async function creditFocus(room, { minutes, members, groupSize, strict = [], tags = {} }) {
   for (const uid of members) {
     const u = await store.getUser(uid);
     if (!u) continue;
     u.stats = { ...emptyStats(), ...u.stats };
     const lt = localTime(room.members.get(uid)?.tz);
-    const r = creditRound(u.stats, { minutes, groupSize, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours() });
+    const r = creditRound(u.stats, { minutes, groupSize, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: strict.includes(uid), tag: tags[uid] || '', uid });
     store.putUser(u);
     const m = room.members.get(uid);
     if (m) { m.level = r.toLevel; m.badges = u.stats.badges; }
@@ -248,7 +306,9 @@ async function friendList(u) {
   for (const id of u.friends || []) {
     const f = await store.getUser(id); if (!f) continue;
     const rid = where.get(id), r = rid && rooms.get(rid);
-    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), online: userSockets.has(id), roomId: rid || '', roomName: r?.name || '' });
+    const days = f.stats?.days || {}, wk = Date.now() - 7 * 86400000;
+    const week = Object.entries(days).filter(([k]) => new Date(k + 'T12:00:00Z').getTime() > wk).reduce((a, [, v]) => a + v, 0);
+    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: userSockets.has(id), roomId: rid || '', roomName: r?.name || '' });
   }
   const reqs = [];
   for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f) reqs.push({ id, name: f.name }); }
@@ -262,11 +322,15 @@ async function sendFriends(uid) {
 const tellFriends = async u => { for (const id of u.friends || []) if (userSockets.has(id)) await sendFriends(id); };
 
 io.on('connection', async socket => {
+  const ip = (socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() || socket.handshake.address;
+  ipSockets.set(ip, (ipSockets.get(ip) || 0) + 1);
+  socket.on('disconnect', () => { const n = (ipSockets.get(ip) || 1) - 1; n > 0 ? ipSockets.set(ip, n) : ipSockets.delete(ip); });
   const auth = verify(socket.handshake.auth?.token);
   const user = auth && await store.getUser(auth.id);
   if (!user) { socket.emit('fatal', 'Please sign in again.'); socket.disconnect(true); return; }
   user.stats = { ...emptyStats(), ...user.stats };
   socket.data.userId = user.id;
+  if ((userSockets.get(user.id)?.size || 0) >= 6) { socket.emit('fatal', 'You have Bloomodoro open in too many places. Close a tab and try again.'); socket.disconnect(true); return; }
   if (!userSockets.has(user.id)) userSockets.set(user.id, new Set());
   userSockets.get(user.id).add(socket);
   let room = null;
@@ -287,10 +351,18 @@ io.on('connection', async socket => {
     ack({ id });
   });
 
+  let badJoins = 0;
   on('join', async (opts = {}, ack) => {
-    if (typeof ack !== 'function') return;
-    const r = await getRoom(String(opts.roomId || '').toLowerCase());
-    if (!r) return ack({ error: 'That garden link has expired or never existed.' });
+    if (typeof ack !== 'function' || limited()) return;
+    const rid = String(opts.roomId || '').toLowerCase();
+    const r = /^[a-z0-9]{4,12}$/.test(rid) ? await getRoom(rid) : null;
+    if (!r) {
+      // guessing world codes gets you cut off
+      if (++badJoins > 8) { socket.emit('fatal', 'Too many wrong links. Please check the invite and reload.'); return socket.disconnect(true); }
+      return ack({ error: 'That garden link has expired or never existed.' });
+    }
+    const why = r.canJoin(user.id);
+    if (why) return ack({ error: why });
     if (room && room !== r) { socket.leave(room.id); room.drop(user.id); }
     room = r;
     socket.join(r.id);
@@ -300,7 +372,10 @@ io.on('connection', async socket => {
     user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-8);
     user.roomNames = { ...(user.roomNames || {}), [r.id]: r.name };
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
-    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges });
+    const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
+    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, newbie, blocked: user.blocked });
+    if (!m) { socket.leave(r.id); room = null; return ack({ error: 'You can’t join this world.' }); }
+    socket.data.kickedFrom = null;
     m.tz = +opts.tz || 0;
     where.set(user.id, r.id);
     store.putUser(user);
@@ -309,8 +384,17 @@ io.on('connection', async socket => {
   });
 
   on('act', async msg => {
-    if (!room || !msg || typeof msg !== 'object') return;
-    if (msg.type !== 'move' && limited()) return;
+    if (!room || !msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+    if (socket.data.kickedFrom === room.id || !room.members.has(user.id)) { room = null; return; }
+    if (msg.type === 'block' || msg.type === 'report') {
+      const id = String(msg.to || '').slice(0, 40); if (!id || id === user.id) return;
+      const set = new Set(user.blocked || []);
+      if (msg.type === 'report' || msg.on) set.add(id); else set.delete(id);
+      user.blocked = [...set].slice(-300); store.putUser(user);
+      if (msg.type === 'report') console.log(JSON.stringify({ kind: 'report', room: room.id, by: user.id, about: id, why: String(msg.why || '').slice(0, 40), at: new Date().toISOString() }));
+    }
+    if (msg.type === 'move') { const now = Date.now(); if (now - (socket.data.lastMove || 0) < 60) return; socket.data.lastMove = now; }
+    else if (limited()) return;
     if (msg.type === 'public' && msg.value && room.hostId === user.id) {
       const why = await canListPublic(user, room.id);
       if (why) return socket.emit('fx', { kind: 'denied', to: user.id, text: why, at: Date.now() });
@@ -321,6 +405,20 @@ io.on('connection', async socket => {
       store.putUser(user);
     }
     room.act(user.id, msg);
+    const m = room.members.get(user.id);
+    const day = localTime(m?.tz).toISOString().slice(0, 10);
+    // kind gestures count toward today's quests
+    if (['highfive', 'cheerAll', 'cheerPost'].includes(msg.type) || (msg.type === 'react' && msg.emoji === '💛')) {
+      bumpDaily(user.stats, day, 'social');
+      const from = level(user), q = claimQuests(user.stats, user.id, day);
+      store.putUser(user);
+      if (q.fresh.length) { socket.emit('stats', user.stats); socket.emit('progress', { fromLevel: from, toLevel: level(user), newBadges: [], unlocks: [], quests: q }); }
+    }
+    // strict mode: a gentle alert when you've left the app mid-round
+    if (msg.type === 'away' && msg.away && m?.strict && room.phase === 'focus') {
+      const r = room;
+      setTimeout(() => { if (m.hidden && r.phase === 'focus' && m.strict) pushTo(user.id, { title: 'Your bloom is waiting 🌱', body: 'Come back within a few seconds to keep this round.', url: '/?room=' + r.id }).catch(() => {}); }, 8000);
+    }
   });
 
   on('goal', (min) => { const g = Math.round(+min); if (g >= 15 && g <= 600) { user.stats.goal = g; store.putUser(user); socket.emit('stats', user.stats); } });
@@ -332,7 +430,8 @@ io.on('connection', async socket => {
 
   on('friends:get', async (_, ack) => typeof ack === 'function' && ack(await friendList(user)));
   on('friend:add', async to => {
-    const t = await store.getUser(String(to)); if (!t || t.id === user.id) return;
+    if (limited() || !rate('friend:' + user.id, 20, 3600000)) return;
+    const t = await store.getUser(String(to).slice(0, 40)); if (!t || t.id === user.id || (t.blocked || []).includes(user.id)) return;
     user.friends ||= []; t.friendReqs ||= []; user.friendReqs ||= [];
     if (user.friends.includes(t.id)) return;
     if (user.friendReqs.includes(t.id)) { // they asked first: you're friends now
