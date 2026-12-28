@@ -12,7 +12,7 @@ the same timer, and their characters (and pets) tend a 3D garden that grows ever
   grows every plant, and landmarks unlock with total time (bench, lanterns, pond, cabin,
   windmill, great tree).
 - **Progression:** XP for every focused minute (20% more with friends), levels with titles,
-  8 milestones, and unlockable colours, headwear, accessories and 7 pets that follow you
+  8 milestones, and unlockable colours, headwear, accessories and 7 pets (with a starter set free from the start: 8 colours, 4 hats, glasses, a backpack and Pip the chick) that follow you
   around and curl up while you focus. The server checks every unlock.
 - **Gentle social bits:** an optional "what are you focusing on" line that floats up as the
   round starts, reactions, emotes, thought clouds, chat, moods, nudges, and high fives or hugs
