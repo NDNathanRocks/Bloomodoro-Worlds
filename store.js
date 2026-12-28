@@ -23,7 +23,11 @@ class PgStore extends Cache {
     const { default: pg } = await import('pg');
     this.pool = new pg.Pool({ connectionString: this.url, ssl: /localhost|127\.0\.0\.1/.test(this.url) ? false : { rejectUnauthorized: false }, max: 4 });
     await this.pool.query(`create table if not exists fg_users (id text primary key, data jsonb not null, updated_at timestamptz default now());
-      create table if not exists fg_rooms (id text primary key, data jsonb not null, updated_at timestamptz default now());`);
+      create table if not exists fg_rooms (id text primary key, data jsonb not null, updated_at timestamptz default now());
+      alter table fg_users enable row level security;
+      alter table fg_rooms enable row level security;`);
+    // Row level security with no policies keeps these tables closed to Supabase's
+    // public API; this server connects as the owner, so it can still read them.
     console.log('Store: Postgres');
     return this;
   }
