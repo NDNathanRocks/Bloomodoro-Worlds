@@ -935,7 +935,7 @@ function openSettings(tab = 'profile') {
       </div></div>
       ${pic.kind === 'emoji' ? `<div class="field">Sticker colour<div class="swatches">${PIC_BG.map(c => `<button type="button" class="sw" data-bg="${c}" style="background:${c}" aria-pressed="${c === pic.bg}" aria-label="Background colour"></button>`).join('')}</div></div>` : ''}
       <label class="field">Name<input id="stName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
-      <label class="field">About you <span class="fine">(optional, everyone in your worlds can see it)</span><input id="stAbout" maxlength="60" value="${esc(about)}" placeholder="Studying for finals, one bloom at a time"></label>
+      <label class="field"><span>About you <span class="fieldHint">optional, everyone in your worlds sees it</span></span><input id="stAbout" maxlength="60" value="${esc(about)}" placeholder="Studying for finals, one bloom at a time"></label>
       <div class="row wrap"><button type="button" class="btn" id="stAvatar">Dress up my character</button><button type="button" class="btn" id="stQr">▦ My friend code</button></div>`;
     if (tab === 'focus') return `<div class="field">Focus level<div class="chips">${FOCUS_LEVELS.map(([k, i, l]) => `<button type="button" class="chip" data-lv="${k}" aria-pressed="${k === focusLevel}">${i} ${l}</button>`).join('')}</div></div>
       <p class="fine">${esc(FOCUS_LEVELS.find(x => x[0] === focusLevel)[3])}</p>
@@ -951,7 +951,7 @@ function openSettings(tab = 'profile') {
       <p class="fine">Anyone you show your friend code to can still add you.</p>
       ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
       <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
-    return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. Sign in with Google on the start screen to keep your progress on any device.'}</p>
+    return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. To play on another phone, computer or the Home Screen app, use a one-time code below, or sign in with Google on the start screen.'}</p>
       <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button>${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
       <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
   };

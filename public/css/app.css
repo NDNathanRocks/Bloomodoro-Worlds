@@ -895,3 +895,4 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 .codeIn { width: 100%; text-align: center; font: 600 28px/1.2 var(--sans); letter-spacing: .28em; text-transform: uppercase; padding: 14px; margin-top: 6px; }
 .bigCode { margin: 14px 0 6px; padding: 18px; border-radius: 18px; background: var(--paper-2); text-align: center; font: 600 40px/1 var(--sans); letter-spacing: .14em; font-variant-numeric: tabular-nums; color: var(--ink); user-select: all; }
 .insCode { font-variant-numeric: tabular-nums; letter-spacing: .08em; background: var(--accent-tint); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.fieldHint { text-transform: none; letter-spacing: 0; font-weight: 450; font-size: 12px; margin-left: 4px; }
