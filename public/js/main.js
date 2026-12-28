@@ -145,6 +145,7 @@ function showWelcome(invited) {
   $('signin').hidden = false; $('lobby').hidden = true;
   $('guestName').value = profile.name || '';
   const shownAt = Date.now();
+  if (pendingFriend && !invited) conn.peek?.('', pendingFriend).then(w => { if (w?.friend && !$('signin').hidden) $('lede').textContent = `${w.friend} wants to be focus buddies. Pick a name and you’ll be friends right away.`; });
   if (invited) {
     $('lede').textContent = 'A friend invited you to their garden. Pick a name and hop in.';
     conn.peek?.(invited).then(w => {

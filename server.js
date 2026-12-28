@@ -210,6 +210,10 @@ async function authUser(req) {
 // It shows no more than the link preview already does.
 app.get('/api/peek', wrap(async (req, res) => {
   if (!rate('peek:' + ipOf(req), 60, 60000)) return res.status(429).json({ error: 'Slow down a little.' });
+  if (req.query.friend) {
+    const fid = fromFriendCode(String(req.query.friend).slice(0, 160)), f = fid && await store.getUser(fid);
+    return res.json(f && !f.deleted ? { friend: f.name } : {});
+  }
   const rid = String(req.query.room || '').toLowerCase();
   if (!/^[a-z0-9]{4,12}$/.test(rid)) return res.json({});
   const live = rooms.get(rid), r = live || await store.getRoom(rid);

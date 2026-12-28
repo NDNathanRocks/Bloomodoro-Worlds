@@ -101,6 +101,9 @@ test('shared world links show the world name and picture in previews', async () 
     const peek = await (await fetch(`${BASE}/api/peek?room=${id}`)).json();
     assert.deepEqual([peek.name, peek.theme, peek.label, peek.online], ['Late night <b>study</b>', 'neon', 'Neon Heights', 1]);
     assert.deepEqual(await (await fetch(`${BASE}/api/peek?room=nope!`)).json(), {});
+    const me = await (await fetch(BASE + '/api/me', { headers: { authorization: 'Bearer ' + a.token } })).json();
+    assert.equal((await (await fetch(`${BASE}/api/peek?friend=${encodeURIComponent(me.user.friendCode)}`)).json()).friend, me.user.name);
+    assert.deepEqual(await (await fetch(`${BASE}/api/peek?friend=fake.code`)).json(), {});
   } finally { s.close(); }
 });
 
