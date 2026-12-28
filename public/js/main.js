@@ -223,6 +223,7 @@ function setupGoogle(invited) {
 function showLobby(invited) {
   if (invited) return enterRoom(invited);
   $('signin').hidden = true; $('lobby').hidden = false;
+  $('lede').textContent = 'Tiny worlds that grow when you focus together. Every round you finish plants something new.';
   const lv = myLevel();
   $('helloLine').innerHTML = `<button class="helloPic" id="helloPic" aria-label="Profile and settings">${picHtml(myPicData(), 34)}</button>${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
   $('helloPic').onclick = () => openSettings();
@@ -270,6 +271,7 @@ function showLobby(invited) {
   renderTutorialBox();
   renderQuests();
   loadFriends();
+  clearInterval(friendsTimer); friendsTimer = setInterval(() => { if (!$('lobby').hidden && !document.hidden) loadFriends(); }, 60000);
   loadWorlds();
   loadMyWorlds();
   checkUnseen();
@@ -1436,10 +1438,16 @@ function renderBoard() {
 }
 function ago(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; }
 
+let friendsTimer = 0;
 async function loadFriends() { try { friendsData = await conn.friends(); } catch {} renderFriends(); }
 function renderFriends() {
   const box = $('friendsBox'); if (!box || $('lobby').hidden) return;
   const { friends, requests } = friendsData;
+  // friends focusing right now, up top, one tap to join them
+  const live = friends.filter(f => f.online && f.roomId), ln = $('liveNow');
+  if (ln) { ln.hidden = !live.length;
+  ln.innerHTML = live.slice(0, 2).map(f => `<div class="liveRow"><span class="livePic">${picHtml(f, 34)}<i></i></span><div><b>${esc(f.name)}</b><span>focusing in ${esc(f.roomName || 'a world')}</span></div><button class="btn small primary" type="button" data-live="${esc(f.roomId)}">Join</button></div>`).join('') + (live.length > 2 ? `<p class="fine">+${live.length - 2} more friends focusing now</p>` : '');
+  ln.querySelectorAll('[data-live]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.live); }); }
   const qrBtn = `<button class="btn small qrBtn" type="button" id="myQrBtn">▦ My friend code</button>`;
   if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Show your friend code to someone and have them scan it with their phone camera, or tap someone’s name in a world to add them.</p>${qrBtn}`; $('myQrBtn').onclick = openMyQR; return; }
   const wk = Date.now() - 7 * 86400000;
