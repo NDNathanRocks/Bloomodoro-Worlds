@@ -290,7 +290,7 @@ const VERSION = (process.env.RENDER_GIT_COMMIT || String(Date.now())).slice(0, 1
 const indexHtml = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__V__', VERSION);
 // Link previews: a shared world or friend link shows its own title and picture
 // in group chats, so an invite looks like an invite and not a bare link.
-const WORLD_LABELS = { meadow: 'Blossom Meadow', frost: 'Frost Hollow', dunes: 'Dune Moon', tide: 'Tide Atoll', neon: 'Neon Heights', reef: 'Coral Deep', arcane: 'Moonspell Academy', ember: 'Cinder Peaks', beat: 'Beat Block', gym: 'Iron Grove' };
+const WORLD_LABELS = { meadow: 'Blossom Meadow', frost: 'Frost Hollow', dunes: 'Dune Moon', tide: 'Tide Atoll', neon: 'Neon Heights', reef: 'Coral Deep', arcane: 'Moonspell Academy', ember: 'Cinder Peaks', beat: 'Beat Block', gym: 'Iron Grove', dragon: 'Dragon’s Roost', drive: 'Turbo Bay' };
 const attr = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const siteUrl = req => process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`;
 async function previewFor(req) {
@@ -638,5 +638,16 @@ io.on('connection', socket => {
 });
 
 process.on('uncaughtException', e => console.error('uncaught', e));
-process.on('SIGTERM', async () => { try { await store.flush(); } catch {} process.exit(0); });
+// On shutdown (every deploy), save every live world with its running round,
+// tell people we'll be right back, and write everything out.
+let stopping = false;
+async function shutdown() {
+  if (stopping) return; stopping = true;
+  for (const r of rooms.values()) { try { store.putRoom(r.save()); } catch {} }
+  try { io.emit('fx', { kind: 'system', text: 'Bloomodoro is updating. Your round is saved and you’ll reconnect in a moment.', at: Date.now() }); } catch {}
+  try { await store.flush(); } catch (e) { console.error('final save', e); }
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 server.listen(PORT, () => console.log(`Bloomodoro Worlds on http://localhost:${PORT}`));

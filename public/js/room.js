@@ -7,7 +7,7 @@ import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUB
 import { moderate, REACTIONS } from './moderation.js';
 import { GAMES, pickGame, MAX_SCORE, dropFour, fourWinner } from './arcade.js';
 
-export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember', 'beat', 'gym'];
+export const THEMES = ['meadow', 'frost', 'dunes', 'tide', 'neon', 'reef', 'arcane', 'ember', 'beat', 'gym', 'dragon', 'drive'];
 
 export const DEFAULT_SETTINGS = {
   focusMin: 25,
@@ -104,7 +104,12 @@ export class RoomCore {
 
   // --- persistence -------------------------------------------------------
   save() {
-    return { id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60) };
+    return {
+      id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60),
+      // the running round, so a server restart doesn't wipe a round in progress
+      timer: { phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft, pausedBy: this.pausedBy, round: this.round, startedBy: this.startedBy, savedAt: this.now() },
+      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
+    };
   }
   load(s) {
     this.name = clean(s.name, 40) || this.name;
@@ -117,6 +122,17 @@ export class RoomCore {
     if (s.bans && typeof s.bans === 'object') this.bans = s.bans;
     this.locked = !!s.locked; this.allow = Array.isArray(s.allow) ? s.allow : [];
     if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0 };
+    const tm = s.timer, t = this.now();
+    // pick the round back up if the server was only gone for a little while
+    if (tm && (tm.phase === 'focus' || tm.phase === 'break') && (tm.pausedLeft || tm.endsAt > t - 10 * 60000)) {
+      Object.assign(this, { phase: tm.phase, breakKind: tm.breakKind === 'long' ? 'long' : 'short', endsAt: +tm.endsAt || 0, pausedLeft: +tm.pausedLeft || 0, pausedBy: String(tm.pausedBy || ''), round: Math.max(1, +tm.round || 1), startedBy: String(tm.startedBy || '') });
+      if (this.official && this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; }
+      for (const p of Array.isArray(s.people) ? s.people.slice(0, 40) : []) {
+        if (!p?.id || this.members.has(p.id)) continue;
+        // seats are kept warm: they come back online when their app reconnects
+        this.members.set(p.id, { ...p, online: false, leftAt: t, status: 'here', blocked: new Set() });
+      }
+    } else if (tm?.round) this.round = Math.max(1, +tm.round || 1);
   }
 
   // --- events -----------------------------------------------------------
@@ -244,7 +260,8 @@ export class RoomCore {
     const wilted = [...this.members.values()].filter(m => m.online && m.strict && this.awayFor(m, t) > STRICT_GRACE);
     for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(this.awayFor(m, t) / 1000), at: t });
     const present = [...this.members.values()].filter(m => m.online && m.status !== 'away' && !wilted.includes(m));
-    this.garden.totalMin += minutes * Math.max(1, present.length);
+    if (!present.length) { this.emit('fx', { kind: 'system', text: 'The round ended with nobody here, so the garden waited.', at: t }); return; }
+    this.garden.totalMin += minutes * present.length;
     this.garden.sessions += 1;
     const r = rng(hashStr(this.id) + this.garden.sessions * 7919);
     // every plant grows, and each person present plants a new seedling

@@ -214,3 +214,37 @@ test('a credited round adds XP and can level up', () => {
   assert.ok(s.xp > 0);
   assert.ok(r.toLevel >= r.fromLevel);
 });
+
+test('a running round survives a server restart and still counts', () => {
+  const { room, clock, join } = setup();
+  join('alice'); join('bob');
+  room.act('alice', { type: 'start' });
+  clock.add(10 * 60000);
+  const saved = JSON.parse(JSON.stringify(room.save()));
+  // the server comes back a minute later with the saved world
+  clock.add(60000);
+  const back = new RoomCore({ id: room.id, now: clock.now, saved });
+  const fx = []; back.on((type, d) => fx.push({ type, ...d }));
+  assert.equal(back.phase, 'focus');
+  assert.equal(back.hostId, 'alice');
+  assert.ok(Math.abs(back.timeLeft() - (room.settings.focusMin - 11) * 60000) < 2000);
+  back.join({ id: 'alice', name: 'alice', avatar: {}, level: 5 });
+  clock.add(room.settings.focusMin * 60000); back.tick();
+  assert.equal(back.phase, 'break');
+  assert.deepEqual(fx.find(f => f.type === 'focusDone').members, ['alice']);
+});
+
+test('a round saved long ago does not restart, and an empty round grows nothing', () => {
+  const { room, clock, join } = setup();
+  join('alice');
+  room.act('alice', { type: 'start' });
+  const saved = JSON.parse(JSON.stringify(room.save()));
+  clock.add(3 * 3600000);
+  const back = new RoomCore({ id: room.id, now: clock.now, saved });
+  assert.equal(back.phase, 'idle');
+  const { room: r2, clock: c2, join: j2 } = setup();
+  j2('solo'); r2.act('solo', { type: 'start' }); r2.drop('solo');
+  const before = r2.garden.totalMin;
+  c2.add(r2.settings.focusMin * 60000 + 1000); r2.tick();
+  assert.equal(r2.garden.totalMin, before);
+});
