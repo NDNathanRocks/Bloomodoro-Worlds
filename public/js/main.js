@@ -829,7 +829,8 @@ async function invite() {
   const card = await worldCard();
   dialog(`<h2>Invite friends</h2><p>Have them scan the code with their phone camera, or send the link.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="QR code to join ${esc(state.name)}">
     <div class="copyRow"><input readonly value="${esc(url)}" id="invUrl"><button class="btn" type="button" id="invCopy">Copy</button></div>
-    <div class="dlgFoot"><button class="btn" type="button" id="invShare">Share the card</button><button class="btn primary">Done</button></div>`, b => {
+    <div class="dlgFoot"><button class="btn" type="button" id="invShare">Share the card</button>${navigator.share ? '<button class="btn primary" type="button" id="invSend">Send the link</button>' : '<button class="btn primary">Done</button>'}</div>`, b => {
+    b.querySelector('#invSend')?.addEventListener('click', async () => { try { await navigator.share({ title: `Focus with me in ${state.name}`, text: `come lock in with me in ${state.name} 🌸`, url }); } catch {} });
     b.querySelector('#invCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Invite link copied.'); } catch { b.querySelector('#invUrl').select(); } };
     b.querySelector('#invShare').onclick = async () => { const r = await shareCanvas(card, `${state.name.replace(/[^\w ]+/g, '').trim() || 'world'} invite.png`, `Come focus with me in ${state.name} 🌱`, url); if (r === 'saved') toast('Saved the card to your downloads.'); };
   });
