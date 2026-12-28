@@ -47,13 +47,18 @@ class LiveConnection extends Emitter {
   serverNow() { return Date.now() + this.offset; }
 
   async api(path, body) {
-    const res = await fetch(path, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'content-type': 'application/json', ...(this.token ? { authorization: 'Bearer ' + this.token } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(path, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'content-type': 'application/json', ...(this.token ? { authorization: 'Bearer ' + this.token } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch { throw new Error('Can’t reach Bloomodoro right now. Check your connection and try again.'); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+    if (res.status === 429) throw new Error(data.error || 'That was a lot at once. Please wait a moment and try again.');
+    if (res.status >= 500) throw new Error('Something went wrong on Bloomodoro’s side. Please try again in a moment.');
+    if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
     return data;
   }
 
@@ -110,8 +115,31 @@ class LiveConnection extends Emitter {
     s.on('friendRequest', f => this.fire('friendRequest', f));
     s.on('kicked', k => this.fire('kicked', k));
     s.on('fatal', msg => this.fire('fatal', msg));
-    if (!s.connected) await new Promise((ok, fail) => { s.once('connect', ok); setTimeout(() => fail(new Error('Could not reach the garden server.')), 12000); });
+    s.on('connect_error', e => { if (e?.data?.fatal) { s.io.opts.reconnection = false; this.fire('fatal', e.data.fatal); } });
+    await this.connected(s);
     return s;
+  }
+
+  // Wait until the live connection is up (the free server can take a while to wake).
+  connected(s = this.socket, ms = 20000) {
+    if (s.connected) return Promise.resolve();
+    return new Promise((ok, fail) => {
+      const t = setTimeout(() => { s.off('connect', on); fail(new Error('Can’t reach Bloomodoro right now. Check your connection and try again.')); }, ms);
+      const on = () => { clearTimeout(t); ok(); };
+      s.once('connect', on);
+    });
+  }
+
+  // Send something that expects an answer. If the line drops or the server is
+  // slow to wake, wait for the connection and try once more before giving up.
+  async ask(ev, arg, ms = 8000) {
+    for (let tryNo = 0; tryNo < 2; tryNo++) {
+      const s = await this.ensureSocket();
+      await this.connected(s);
+      const r = await new Promise(ok => s.timeout(ms).emit(ev, arg, (err, v) => ok(err ? { __timeout: true } : v)));
+      if (!r?.__timeout) return r;
+    }
+    throw new Error('The server took too long to answer. Please try again.');
   }
 
   // Estimate the gap between this device's clock and the server's, keeping
@@ -128,15 +156,16 @@ class LiveConnection extends Emitter {
   }
 
   async create(opts) {
-    const s = await this.ensureSocket();
-    return new Promise((ok, fail) => s.timeout(8000).emit('create', opts, (err, r) => (err ? fail(new Error('No answer from the server.')) : r?.error ? fail(new Error(r.error)) : ok(r.id))));
+    const r = await this.ask('create', { nonce: Math.random().toString(36).slice(2, 12), ...opts });
+    if (r?.error) throw new Error(r.error);
+    if (!r?.id) throw new Error('Couldn’t plant that world. Please try again.');
+    return r.id;
   }
 
   async join(roomId, profile) {
-    const s = await this.ensureSocket();
     this.roomId = roomId; this.profile = profile;
-    const r = await new Promise((ok, fail) => s.timeout(8000).emit('join', { roomId, ...profile, tz: new Date().getTimezoneOffset() }, (err, v) => (err ? fail(new Error('No answer from the server.')) : ok(v))));
-    if (r.error) throw new Error(r.error);
+    const r = await this.ask('join', { roomId, ...profile, tz: new Date().getTimezoneOffset() });
+    if (!r || r.error) { if (this.roomId === roomId) this.roomId = null; throw new Error(r?.error || 'Couldn’t open that world. Please try again.'); }
     this.fire('state', r.state);
     this.fire('stats', r.stats);
     return r;
@@ -151,7 +180,8 @@ class LiveConnection extends Emitter {
   async saveProfile(data) { const d = await this.api('/api/profile', data); this.user = d.user; return d.user; }
   async deleteAccount() { if (this.socket) { this.socket.io.opts.reconnection = false; this.socket.disconnect(); } await this.api('/api/account/delete', {}); this.signOut(); }
   async friendCode(code) { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friend:code', code, (err, v) => r(err ? { error: 'Couldn’t reach the server. Try again.' } : v))); }
-  async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return []; } }
+  async myWorlds() { try { return (await this.api('/api/myworlds')).worlds; } catch { return null; } }
+  async manageWorld(action, body) { return this.api('/api/myworlds/' + action, body); }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
 
   // Phone and desktop alerts for when the app isn't open (Home Screen app on iPhone).

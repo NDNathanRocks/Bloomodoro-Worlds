@@ -157,10 +157,10 @@ app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res
   const prev = verify(req.body?.token);
   // simple bot check: a hidden field people never see, so only scripts fill it in
   if (!prev && req.body?.website) return res.status(400).json({ error: 'Please try that again.' });
-  if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
-  const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
   const nm = moderate(String(req.body?.name || 'Friend').slice(0, 24), { where: 'name' });
   if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
+  if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
+  const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
   const u = await userRecord(id, { name: nm.text });
   if (prev && u.name !== nm.text) u.name = nm.text;
   if (!u.created) u.created = Date.now();
@@ -222,14 +222,52 @@ app.get('/api/worlds', wrap(async (req, res) => {
 // Your own worlds, newest first, so you can keep growing them.
 app.get('/api/myworlds', wrap(async (req, res) => {
   const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
-  const out = [];
+  const out = [], keep = [];
   for (const id of (u.rooms || []).slice().reverse()) {
     const live = rooms.get(id), d = live ? live.save() : await store.getRoom(id);
     if (!d || d.official || (d.bans && d.bans[u.id] != null)) continue;
+    keep.unshift(id);
     const online = live ? [...live.members.values()].filter(m => m.online).length : 0;
-    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online });
+    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online, at: u.roomAt?.[id] || 0 });
   }
+  // tidy away worlds that were deleted or that you can no longer open
+  if (keep.length !== (u.rooms || []).length) { u.rooms = keep; store.putUser(u); }
   res.json({ worlds: out });
+}));
+
+// Your worlds: rename, take off your list, or delete for good (host only).
+app.post('/api/myworlds/:action', limit('myworlds', 60, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'Please sign in again.' });
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : [req.body?.id]).map(x => String(x || '').toLowerCase()).filter(x => /^[a-z0-9]{4,12}$/.test(x)).slice(0, 24);
+  if (!ids.length) return res.status(400).json({ error: 'Pick a world first.' });
+  const action = req.params.action;
+  if (action === 'hide') {
+    u.rooms = (u.rooms || []).filter(x => !ids.includes(x)); store.putUser(u);
+    return res.json({ ok: true });
+  }
+  const id = ids[0];
+  const live = rooms.get(id), d = live ? live.save() : await store.getRoom(id);
+  if (!d || d.official) return res.status(404).json({ error: 'That world is already gone.' });
+  if (d.hostId !== u.id) return res.status(403).json({ error: 'Only the host can do that. You can still take it off your list.' });
+  if (action === 'rename') {
+    const nm = moderate(String(req.body?.name || '').slice(0, 40), { where: 'world' });
+    if (!nm.ok || !nm.text.trim()) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
+    if (live) { live.name = nm.text; live.changed(); } else store.putRoom({ ...d, name: nm.text });
+    u.roomNames = { ...(u.roomNames || {}), [id]: nm.text }; store.putUser(u);
+    return res.json({ ok: true, name: nm.text });
+  }
+  if (action === 'delete') {
+    if (live) {
+      for (const m of [...live.members.values()]) live.emit('kick', { id: m.id, text: m.id === u.id ? 'You closed this world.' : `${u.name} closed this world.` });
+      io.to(id).emit('fx', { kind: 'system', text: 'This world was closed by its host.', at: Date.now() });
+      for (const sock of await io.in(id).fetchSockets()) sock.leave(id);
+      live.listeners.clear(); rooms.delete(id);
+    }
+    await store.deleteRoom(id);
+    u.rooms = (u.rooms || []).filter(x => x !== id); store.putUser(u);
+    return res.json({ ok: true });
+  }
+  res.status(404).json({ error: 'Unknown action.' });
 }));
 
 app.get('/api/push/key', (req, res) => res.json({ key: vapid.publicKey }));
@@ -250,7 +288,35 @@ app.get(/^\/r\/([A-Za-z0-9]{4,12})$/, (req, res) => res.redirect(302, '/?room=' 
 // The page names its files with this version, so a new deploy never mixes with an old cached style.
 const VERSION = (process.env.RENDER_GIT_COMMIT || String(Date.now())).slice(0, 10);
 const indexHtml = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replaceAll('__V__', VERSION);
-app.get(['/', '/index.html'], (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml); });
+// Link previews: a shared world or friend link shows its own title and picture
+// in group chats, so an invite looks like an invite and not a bare link.
+const WORLD_LABELS = { meadow: 'Blossom Meadow', frost: 'Frost Hollow', dunes: 'Dune Moon', tide: 'Tide Atoll', neon: 'Neon Heights', reef: 'Coral Deep', arcane: 'Moonspell Academy', ember: 'Cinder Peaks', beat: 'Beat Block', gym: 'Iron Grove' };
+const attr = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const siteUrl = req => process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`;
+async function previewFor(req) {
+  const p = { title: 'Bloomodoro Worlds: focus with friends', desc: 'Tiny worlds that grow when you focus together. Join friends for a round, grow a garden, and play a quick game on the break.', theme: 'meadow' };
+  try {
+    const rid = String(req.query.room || '').toLowerCase();
+    if (/^[a-z0-9]{4,12}$/.test(rid)) {
+      const r = rooms.get(rid) || await store.getRoom(rid);
+      if (r && !(r.official)) { const theme = THEMES.includes(r.theme) ? r.theme : 'meadow'; Object.assign(p, { title: `Join “${r.name}” on Bloomodoro Worlds`, desc: `Focus together in ${WORLD_LABELS[theme]}. Every round you finish grows the garden. No download needed.`, theme }); }
+      else if (r?.official) Object.assign(p, { title: `${r.name} · Bloomodoro Worlds`, desc: 'An open community world. Drop in and focus with people from everywhere.', theme: THEMES.includes(r.theme) ? r.theme : 'meadow' });
+    } else if (req.query.friend) {
+      const id = fromFriendCode(req.query.friend); const f = id && await store.getUser(id);
+      if (f && !f.deleted) Object.assign(p, { title: `Focus with ${f.name} on Bloomodoro Worlds`, desc: `${f.name} wants to be focus buddies. Tap to add them and grow a tiny world together.` });
+    }
+  } catch {}
+  const base = siteUrl(req), img = `${base}/og/${p.theme}.jpg`;
+  return [
+    `<meta name="description" content="${attr(p.desc)}">`,
+    `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="Bloomodoro Worlds">`,
+    `<meta property="og:title" content="${attr(p.title)}">`, `<meta property="og:description" content="${attr(p.desc)}">`,
+    `<meta property="og:image" content="${attr(img)}">`, `<meta property="og:image:width" content="1200">`, `<meta property="og:image:height" content="630">`,
+    `<meta property="og:url" content="${attr(base + req.originalUrl)}">`,
+    `<meta name="twitter:card" content="summary_large_image">`, `<meta name="twitter:title" content="${attr(p.title)}">`, `<meta name="twitter:description" content="${attr(p.desc)}">`, `<meta name="twitter:image" content="${attr(img)}">`,
+  ].join('\n');
+}
+app.get(['/', '/index.html'], wrap(async (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml.replace('<!--OG-->', await previewFor(req))); }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); else if (/\.woff2$/.test(p)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 
 // ---------------------------------------------------------------- rooms
@@ -378,13 +444,26 @@ async function sendFriends(uid) {
 }
 const tellFriends = async u => { for (const id of u.friends || []) if (userSockets.has(id)) await sendFriends(id); };
 
-io.on('connection', async socket => {
+// Load the account before the connection opens. Doing it inside the
+// connection handler meant the first events (create, join) could arrive
+// before their handlers existed and were silently lost, which showed up
+// as "No answer from the server" right after each deploy.
+const recentCreates = new Map();
+io.use(async (socket, next) => {
+  try {
+    const auth = verify(socket.handshake.auth?.token);
+    const user = auth && await store.getUser(auth.id);
+    if (!user || user.deleted) return next(Object.assign(new Error('signin'), { data: { fatal: 'Please sign in again.' } }));
+    socket.data.user = user;
+    next();
+  } catch (e) { console.error('socket auth', e); next(new Error('busy')); }
+});
+
+io.on('connection', socket => {
   const ip = (socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() || socket.handshake.address;
   ipSockets.set(ip, (ipSockets.get(ip) || 0) + 1);
   socket.on('disconnect', () => { const n = (ipSockets.get(ip) || 1) - 1; n > 0 ? ipSockets.set(ip, n) : ipSockets.delete(ip); });
-  const auth = verify(socket.handshake.auth?.token);
-  const user = auth && await store.getUser(auth.id);
-  if (!user || user.deleted) { socket.emit('fatal', 'Please sign in again.'); socket.disconnect(true); return; }
+  const user = socket.data.user;
   user.stats = { ...emptyStats(), ...user.stats };
   socket.data.userId = user.id;
   if ((userSockets.get(user.id)?.size || 0) >= 6) { socket.emit('fatal', 'You have Bloomodoro open in too many places. Close a tab and try again.'); socket.disconnect(true); return; }
@@ -399,11 +478,17 @@ io.on('connection', async socket => {
   socket.on('tsync', (t0, ack) => typeof ack === 'function' && ack(Date.now()));
 
   on('create', async (opts = {}, ack) => {
-    if (limited() || typeof ack !== 'function') return;
+    if (typeof ack !== 'function') return;
+    // a retried request (slow network) gets the same world back, not a second one
+    const nonce = typeof opts.nonce === 'string' ? opts.nonce.slice(0, 24) : '';
+    const seen = nonce && recentCreates.get(user.id + ':' + nonce);
+    if (seen) return ack({ id: seen });
+    if (limited()) return ack({ error: 'Slow down a little and try again in a moment.' });
     const wn = moderate(String(opts.name || `${user.name}'s garden`).slice(0, 40), { where: 'world' });
     if (!wn.ok) return ack({ error: wn.reason || 'Please pick another name.' });
     if (opts.isPublic) { const why = await canListPublic(user); if (why) return ack({ error: why }); }
     const id = await newRoomId();
+    if (nonce) { recentCreates.set(user.id + ':' + nonce, id); setTimeout(() => recentCreates.delete(user.id + ':' + nonce), 5 * 60000).unref?.(); }
     await getRoom(id, { name: wn.text, theme: THEMES.includes(opts.theme) ? opts.theme : 'meadow', hostId: user.id, isPublic: !!opts.isPublic, settings: opts.quick ? { focusMin: 1, shortMin: 1 } : null });
     ack({ id });
   });
@@ -428,6 +513,7 @@ io.on('connection', async socket => {
     if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges);
     if (!r.official) user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-24);
     user.roomNames = { ...(user.roomNames || {}), [r.id]: r.name };
+    user.roomAt = Object.fromEntries(Object.entries({ ...(user.roomAt || {}), [r.id]: Date.now() }).filter(([k]) => (user.rooms || []).includes(k) || k === r.id));
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
     const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '' });

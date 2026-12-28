@@ -110,6 +110,7 @@ export class DemoConnection {
   async saveProfile(d) { const u = this.user; if (d.name) u.name = String(d.name).slice(0, 24); if (d.about != null) u.about = String(d.about).slice(0, 60); if (d.pic) u.pic = d.pic; if (d.privacy) u.privacy = d.privacy; u.friendCode = 'demo'; this.saveUser(); return u; }
   async deleteAccount() { this.signOut(); }
   async friendCode() { return { error: 'Friend codes work in the live app.' }; }
+  async manageWorld(action, body) { if (action === 'rename') { const d = JSON.parse(this.store.get('fg.demoRoom') || 'null'); if (d) { d.name = String(body.name || '').slice(0, 40) || d.name; this.store.set('fg.demoRoom', JSON.stringify(d)); } return { ok: true, name: body.name }; } if (action === 'delete' || action === 'hide') this.store.del('fg.demoRoom'); return { ok: true }; }
   async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 }] : []; }
   async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
   async enablePush() { throw new Error('Alerts work once you open the real app from your Home Screen.'); }

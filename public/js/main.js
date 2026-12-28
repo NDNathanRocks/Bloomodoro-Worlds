@@ -1,6 +1,7 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, store } from './net.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
+import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
 import { GAMES, startGame } from './arcade.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
@@ -192,17 +193,25 @@ function showLobby(invited) {
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
   $('settings1').onclick = () => openSettings();
-  let pick = 'meadow';
+  let pick = 'meadow', suggested = worldName(pick);
+  const suggest = () => { suggested = worldName(pick); $('roomName').placeholder = suggested; };
   const renderWorlds = () => {
-    $('worldPick').innerHTML = THEMES.map(t => `<button type="button" class="world w-${t}" data-t="${t}" aria-pressed="${t === pick}">${THEME_INFO[t].label}</button>`).join('');
-    $('worldPick').querySelectorAll('button').forEach(b => b.onclick = () => { pick = b.dataset.t; world.setTheme(pick); renderWorlds(); });
+    $('worldPick').innerHTML = THEMES.map(t => `<button type="button" class="world w-${t}" data-t="${t}" aria-pressed="${t === pick}"><span>${THEME_INFO[t].label}</span></button>`).join('');
+    $('worldPick').querySelectorAll('button').forEach(b => b.onclick = () => { pick = b.dataset.t; world.setTheme(pick); renderWorlds(); suggest(); });
   };
-  renderWorlds();
+  renderWorlds(); suggest();
+  $('nameDice').onclick = () => { $('roomName').value = ''; suggest(); };
+  let planting = false;
   $('createForm').onsubmit = async e => {
     e.preventDefault();
+    if (planting) return; // one tap, one world
+    planting = true;
+    const btn = $('createForm').querySelector('button[type=submit], .primary'); const label = btn?.textContent;
+    if (btn) { btn.disabled = true; btn.textContent = 'Planting…'; }
     sound.start();
-    try { enterRoom(await conn.create({ name: $('roomName').value.trim() || `${profile.name || 'Our'}'s garden`, theme: pick, isPublic: $('makePublic').checked })); }
+    try { await enterRoom(await conn.create({ name: $('roomName').value.trim() || suggested, theme: pick, isPublic: $('makePublic').checked })); $('roomName').value = ''; suggest(); }
     catch (err) { toast(err.message); }
+    finally { planting = false; if (btn) { btn.disabled = false; btn.textContent = label; } }
   };
   $('joinForm').onsubmit = e => {
     e.preventDefault();
@@ -1350,18 +1359,68 @@ function renderFriends() {
 
 // Your worlds: every garden you've planted or joined, to keep growing it.
 const GROWTH = [[0, 'Seedling'], [60, 'Sprouting'], [240, 'Blooming'], [720, 'Lush'], [1500, 'Ancient']];
+let myWorldsList = [], showAllWorlds = false;
 async function loadMyWorlds() {
   const box = $('myWorldsBox'); if (!box) return;
   const list = await conn.myWorlds();
+  if (list === null) { box.innerHTML = myWorldsList.length ? box.innerHTML : ''; return; } // offline: keep what's shown
+  myWorldsList = list;
+  renderMyWorlds();
+}
+function renderMyWorlds() {
+  const box = $('myWorldsBox'), list = myWorldsList;
   if (!list.length) { box.innerHTML = ''; return; }
   const stage = m => GROWTH.filter(([at]) => m >= at).pop()[1];
   const next = m => { const n = LANDMARKS.find(l => l.at > m); return n ? `${n.at - m} min to the next landmark` : 'Every landmark grown'; };
-  box.innerHTML = `<h2>Your worlds</h2><div class="myWorlds">${list.slice(0, 12).map(w => `<button type="button" class="mw w-${esc(w.theme)}" data-r="${esc(w.id)}">
+  const shown = showAllWorlds ? list : list.slice(0, 6);
+  const empty = list.filter(w => !w.sessions && !w.online).length;
+  box.innerHTML = `<div class="secHead"><h2>Your worlds</h2><button class="btn small ghost" id="tidyWorlds" type="button">${empty > 1 ? `Tidy up (${empty} empty)` : 'Manage'}</button></div>
+    <div class="myWorlds">${shown.map(w => `<div class="mwWrap"><button type="button" class="mw w-${esc(w.theme)}" data-r="${esc(w.id)}">
       <span class="mwTop"><b>${esc(w.name)}</b>${w.online ? `<span class="mwLive">${w.online} here</span>` : ''}</span>
-      <span class="mwStage">${stage(w.totalMin)} · ${esc(THEME_INFO[w.theme]?.label || '')}</span>
+      <span class="mwStage">${stage(w.totalMin)} · ${esc(THEME_INFO[w.theme]?.label || '')}${w.at ? ` · ${ago(w.at)}` : ''}</span>
       <span class="mwStats">🌱 ${w.plants} plants · ${dur(w.totalMin)} grown</span>
-      <span class="mwNext">${esc(next(w.totalMin))}</span></button>`).join('')}</div>`;
+      <span class="mwNext">${esc(next(w.totalMin))}</span></button>
+      <button type="button" class="mwMore" data-more="${esc(w.id)}" aria-label="Options for ${esc(w.name)}">⋯</button></div>`).join('')}</div>
+    ${list.length > 6 ? `<button class="btn small ghost wide" id="moreWorlds" type="button">${showAllWorlds ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
   box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.r); });
+  box.querySelectorAll('[data-more]').forEach(b => b.onclick = () => worldOptions(list.find(w => w.id === b.dataset.more)));
+  $('tidyWorlds').onclick = () => openTidy();
+  if ($('moreWorlds')) $('moreWorlds').onclick = () => { showAllWorlds = !showAllWorlds; renderMyWorlds(); };
+}
+function worldOptions(w) {
+  if (!w) return;
+  dialog(`<h2>${esc(w.name)}</h2><p class="fine">${esc(THEME_INFO[w.theme]?.label || '')} · ${dur(w.totalMin)} grown · ${w.sessions} round${w.sessions === 1 ? '' : 's'}${w.mine ? ' · you host it' : ''}</p>
+    ${w.mine ? `<label class="field"><span>Name</span><div class="nameRow"><input id="wName" maxlength="40" value="${esc(w.name)}"><button type="button" class="btn icon" id="wDice" aria-label="Suggest a name">🎲</button></div></label>` : ''}
+    <div class="stack">
+      ${w.mine ? '<button class="btn primary wide" id="wSave" type="button">Save name</button>' : ''}
+      <button class="btn wide" id="wHide" type="button">Take it off my list</button>
+      ${w.mine ? '<button class="btn danger wide" id="wDel" type="button">Delete this world for everyone</button>' : ''}
+    </div>`, b => {
+    const act = async (action, body, done) => { try { const r = await conn.manageWorld(action, body); done?.(r); await loadMyWorlds(); } catch (e) { toast(e.message); } };
+    b.querySelector('#wDice')?.addEventListener('click', () => { b.querySelector('#wName').value = worldName(w.theme); });
+    b.querySelector('#wSave')?.addEventListener('click', () => act('rename', { id: w.id, name: b.querySelector('#wName').value.trim() }, r => { dlg.close(); toast(`Renamed to ${r.name}`); }));
+    b.querySelector('#wHide').onclick = () => act('hide', { id: w.id }, () => { dlg.close(); toast('Taken off your list. The invite link still works.'); });
+    b.querySelector('#wDel')?.addEventListener('click', () => confirmDlg('Delete this world?', `${w.name} and its garden will be gone for everyone, and its invite link will stop working. This can’t be undone.`, 'Delete world', () => act('delete', { id: w.id }, () => toast('World deleted.'))));
+  });
+}
+function openTidy() {
+  const list = myWorldsList;
+  const pre = new Set(list.filter(w => !w.sessions && !w.online).map(w => w.id));
+  dialog(`<h2>Tidy up your worlds</h2><p class="fine">Ticked worlds come off your list. Worlds you host that never finished a round are deleted; the rest keep their gardens and invite links.</p>
+    <div class="tidyList">${list.map(w => `<label class="tidyRow"><input type="checkbox" value="${esc(w.id)}" ${pre.has(w.id) ? 'checked' : ''}><span class="tidyDot w-${esc(w.theme)}"></span><span><b>${esc(w.name)}</b><small>${w.sessions ? `${dur(w.totalMin)} grown` : 'No rounds yet'}${w.at ? ` · ${ago(w.at)}` : ''}</small></span></label>`).join('')}</div>
+    <div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" id="tidyGo" type="button">Remove ticked</button></div>`, b => {
+    b.querySelector('#tidyGo').onclick = async () => {
+      const ids = [...b.querySelectorAll('input:checked')].map(x => x.value);
+      if (!ids.length) return dlg.close();
+      const btn = b.querySelector('#tidyGo'); btn.disabled = true; btn.textContent = 'Tidying…';
+      try {
+        for (const w of list.filter(w => ids.includes(w.id) && w.mine && !w.sessions && !w.online)) await conn.manageWorld('delete', { id: w.id }).catch(() => {});
+        await conn.manageWorld('hide', { ids });
+        dlg.close(); toast(`Removed ${ids.length} world${ids.length === 1 ? '' : 's'} from your list.`);
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Remove ticked'; }
+      loadMyWorlds();
+    };
+  });
 }
 async function loadWorlds() {
   const box = $('worldsBox'); if (!box) return;
@@ -1380,7 +1439,7 @@ function renderTutorialBox() {
   box.innerHTML = `<div class="tutCard"><b>Plant your first world</b><p>A one-minute warm-up: walk around, start a tiny round, and watch your garden grow. It unlocks community worlds.</p><button class="btn primary wide" id="tutStart">Start the tutorial</button></div>`;
   $('tutStart').onclick = async () => {
     sound.start();
-    try { const id = await conn.create({ name: `${profile.name || 'My'}'s world`, theme: 'meadow', quick: true }); coach = { step: 0 }; await enterRoom(id); showCoach(); }
+    try { const id = await conn.create({ name: 'Practice garden', theme: 'meadow', quick: true }); coach = { step: 0 }; await enterRoom(id); showCoach(); }
     catch (e) { toast(e.message); }
   };
 }

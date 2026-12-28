@@ -1157,20 +1157,39 @@ export class AvatarPreview {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-    this.camera.position.set(0, 1.5, 5.2); this.camera.lookAt(0, 0.95, 0);
+    this.camera = new THREE.PerspectiveCamera(30, 2, 0.1, 50);
+    this.target = new THREE.Vector3(0, 0.82, 0);
     this.scene.add(new THREE.HemisphereLight('#fff3e0', '#c9a089', 1.6));
     const d = new THREE.DirectionalLight('#ffffff', 1.6); d.position.set(2, 4, 3); this.scene.add(d);
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.1, 0.16, 32), M('#9cc57a')); base.position.y = -0.08; this.scene.add(base);
     this.fake = { plants: new Map(), groundY: () => 0, droplet() {}, zzz() {}, burst() {}, scene: this.scene };
     this.avatar = null; this.t = 0; this.running = true;
-    const loop = () => {
+    // Size from the element itself, so the character stays centred however the
+    // dialog animates in or the phone rotates.
+    this.fit = () => {
+      const w = canvas.clientWidth || canvas.parentElement?.clientWidth || 300, h = canvas.clientHeight || canvas.parentElement?.clientHeight || 160;
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      // keep the whole character (and pet) in view: back the camera off on narrow frames
+      const fov = THREE.MathUtils.degToRad(this.camera.fov), needH = 2.1, needW = 2.6;
+      const dist = Math.max(needH / 2 / Math.tan(fov / 2), needW / 2 / (Math.tan(fov / 2) * this.camera.aspect)) + 1.2;
+      this.camera.position.set(0, this.target.y + 0.4, dist);
+      this.camera.lookAt(this.target);
+      this.camera.updateProjectionMatrix();
+    };
+    this.fit();
+    this.ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => this.fit()) : null;
+    this.ro?.observe(canvas);
+    let last = performance.now();
+    const loop = now => {
       if (!this.running) return;
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      if (canvas.width !== Math.floor(w * this.renderer.getPixelRatio())) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
-      this.t += 0.016;
-      if (this.avatar) { this.avatar.update(0.016, this.t, 'idle'); this.avatar.group.rotation.y = Math.sin(this.t * 0.8) * 0.6; if (this.avatar.pet) { this.avatar.pet.position.set(0.75, 0, 0.35); this.avatar.pet.rotation.y = -0.6 + Math.sin(this.t) * 0.3; const b = this.avatar.pet.userData.body; b.position.y = (Math.max(0, Math.sin(this.t * 2.4)) ** 8) * 0.25 + (this.avatar.pet.userData.floaty ? 0.15 : 0); } }
-      this.renderer.render(this.scene, this.camera);
+      const dt = Math.min(0.05, ((now || performance.now()) - last) / 1000); last = now || performance.now();
+      if (!this.ro) { const w = canvas.clientWidth, h = canvas.clientHeight; if (w && (this.lastW !== w || this.lastH !== h)) { this.lastW = w; this.lastH = h; this.fit(); } }
+      this.t += dt;
+      try {
+        if (this.avatar) { this.avatar.update(dt, this.t, 'idle'); this.avatar.group.position.set(this.avatar.pet ? -0.3 : 0, 0, 0); this.avatar.group.rotation.y = Math.sin(this.t * 0.8) * 0.6; if (this.avatar.pet) { this.avatar.pet.position.set(0.75, 0, 0.35); this.avatar.pet.rotation.y = -0.6 + Math.sin(this.t) * 0.3; const b = this.avatar.pet.userData.body; b.position.y = (Math.max(0, Math.sin(this.t * 2.4)) ** 8) * 0.25 + (this.avatar.pet.userData.floaty ? 0.15 : 0); } }
+        this.renderer.render(this.scene, this.camera);
+      } catch (e) { console.warn('preview', e); }
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -1181,5 +1200,5 @@ export class AvatarPreview {
     this.scene.add(this.avatar.group);
   }
   wave() { this.avatar?.play('cheer'); }
-  dispose() { this.running = false; this.renderer.dispose(); }
+  dispose() { this.running = false; this.ro?.disconnect(); this.renderer.dispose(); }
 }

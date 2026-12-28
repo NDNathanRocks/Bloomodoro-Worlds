@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <title>Bloomodoro Worlds</title>
 <meta name="claude:search" content="Bloomodoro Worlds is a cozy shared pomodoro timer where friends focus together on a tiny 3D world. Each character, with an optional pet, tends a garden that grows with every focus round, and focusing earns levels, cosmetics and pets. Friends send reactions, emotes, thoughts, high fives, nudges and chat. It looks like a soft low-poly island game with four worlds and gentle ambient sounds.">
-<meta name="description" content="Tiny worlds that grow when you focus together.">
+<!--OG-->
 <meta name="theme-color" content="#f3d9c6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -59,7 +59,7 @@
       <div id="worldsBox"></div>
       <h2>Start a world</h2>
       <form id="createForm">
-        <input id="roomName" maxlength="40" placeholder="Name it, like Sunday study club">
+        <div class="nameRow"><input id="roomName" maxlength="40" placeholder="Name it" aria-label="World name"><button type="button" class="btn icon" id="nameDice" aria-label="Suggest another name" title="Suggest another name">🎲</button></div>
         <div class="worlds" id="worldPick"></div>
         <label class="toggle"><input type="checkbox" id="makePublic"> <span id="publicLabel">List it in community worlds so anyone can join</span></label>
         <button class="btn primary wide" type="submit">Plant a new world</button>

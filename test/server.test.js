@@ -12,6 +12,7 @@ const PORT = 4100 + Math.floor(Math.random() * 800);
 const BASE = `http://127.0.0.1:${PORT}`;
 const dir = mkdtempSync(path.join(tmpdir(), 'bloom-test-'));
 let srv;
+const people = {};
 
 before(async () => {
   srv = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, DATABASE_URL: '', SESSION_SECRET: 'test-secret' }, stdio: 'pipe' });
@@ -21,8 +22,8 @@ before(async () => {
 after(() => { srv?.kill(); rmSync(dir, { recursive: true, force: true }); });
 
 const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify(body) });
-const guest = async name => (await (await post('/api/auth/guest', { name })).json());
-const connect = token => new Promise((res, rej) => { const s = io(BASE, { auth: { token }, transports: ['websocket'], extraHeaders: { origin: BASE } }); s.once('connect', () => res(s)); s.once('connect_error', rej); });
+const guest = async name => { const r = await post('/api/auth/guest', { name }); const j = await r.json(); if (!j.token) throw new Error('sign-up failed: ' + JSON.stringify(j)); return j; };
+const connect = token => new Promise((res, rej) => { const s = io(BASE, { auth: { token }, transports: ['websocket'], extraHeaders: { origin: BASE }, reconnection: false }); const t = setTimeout(() => { s.close(); rej(new Error('connect timeout')); }, 4000); s.once('connect', () => { clearTimeout(t); res(s); }); s.once('connect_error', e => { clearTimeout(t); rej(e); }); });
 const call = (s, ev, arg) => new Promise(r => s.emit(ev, arg, r));
 const wait = (s, ev, pred = () => true, ms = 3000) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('timeout ' + ev)), ms); const h = d => { if (pred(d)) { clearTimeout(t); s.off(ev, h); res(d); } }; s.on(ev, h); });
 
@@ -47,7 +48,7 @@ test('API writes from another site are refused', async () => {
 });
 
 test('two friends can share a world, chat, and the filter holds', async () => {
-  const a = await guest('Ana'), b = await guest('Ben');
+  const a = await guest('Ana'), b = await guest('Ben'); people.a = a; people.b = b;
   const sa = await connect(a.token), sb = await connect(b.token);
   try {
     const { id } = await call(sa, 'create', { name: 'Study club', theme: 'reef' });
@@ -70,7 +71,7 @@ test('two friends can share a world, chat, and the filter holds', async () => {
 });
 
 test('guessing world codes gets cut off', async () => {
-  const g = await guest('Guess');
+  const g = people.a;
   const s = await connect(g.token);
   try {
     const fatal = wait(s, 'fatal');
@@ -80,6 +81,46 @@ test('guessing world codes gets cut off', async () => {
 });
 
 test('sockets from another site are refused', async () => {
-  const g = await guest('Evil');
+  const g = people.b;
   await assert.rejects(new Promise((res, rej) => { const s = io(BASE, { auth: { token: g.token }, transports: ['websocket'], extraHeaders: { origin: 'https://evil.example' }, reconnection: false }); s.once('connect', () => { s.close(); res(); }); s.once('connect_error', e => { s.close(); rej(e); }); }));
+});
+
+test('shared world links show the world name and picture in previews', async () => {
+  const a = people.a;
+  const s = await connect(a.token);
+  try {
+    const { id } = await call(s, 'create', { name: 'Late night <b>study</b>', theme: 'neon' });
+    await call(s, 'join', { roomId: id, tz: 0 });
+    const html = await (await fetch(`${BASE}/?room=${id}`)).text();
+    assert.match(html, /og:title" content="Join “Late night &lt;b&gt;study&lt;\/b&gt;” on Bloomodoro Worlds"/);
+    assert.match(html, /og:image" content="[^"]+\/og\/neon\.jpg"/);
+    assert.equal((await fetch(`${BASE}/og/neon.jpg`)).status, 200);
+    const plain = await (await fetch(BASE + '/')).text();
+    assert.match(plain, /og:image" content="[^"]+\/og\/meadow\.jpg"/);
+  } finally { s.close(); }
+});
+
+test('your worlds can be renamed, hidden and deleted by the host only', async () => {
+  const a = people.a, b = people.b;
+  const sa = await connect(a.token), sb = await connect(b.token);
+  const auth = t => ({ 'content-type': 'application/json', origin: BASE, authorization: 'Bearer ' + t });
+  const manage = (t, action, body) => fetch(`${BASE}/api/myworlds/${action}`, { method: 'POST', headers: auth(t), body: JSON.stringify(body) });
+  const mine = async t => (await (await fetch(BASE + '/api/myworlds', { headers: auth(t) })).json()).worlds.map(w => w.id);
+  try {
+    const { id } = await call(sa, 'create', { name: 'Temp', theme: 'gym', nonce: 'n1' });
+    assert.equal((await call(sa, 'create', { name: 'Temp', theme: 'gym', nonce: 'n1' })).id, id, 'a retried create returns the same world');
+    await call(sa, 'join', { roomId: id, tz: 0 });
+    await call(sb, 'join', { roomId: id, tz: 0 });
+    assert.equal((await manage(b.token, 'rename', { id, name: 'Mine now' })).status, 403);
+    const r = await manage(a.token, 'rename', { id, name: 'Leg day crew' });
+    assert.equal((await r.json()).name, 'Leg day crew');
+    assert.equal((await manage(a.token, 'rename', { id, name: 'kys' })).status, 400);
+    assert.equal((await manage(b.token, 'hide', { id })).status, 200);
+    assert.ok(!(await mine(b.token)).includes(id));
+    const kicked = wait(sb, 'kicked');
+    assert.equal((await manage(a.token, 'delete', { id })).status, 200);
+    await kicked;
+    assert.ok(!(await mine(a.token)).includes(id));
+    assert.match((await call(sa, 'join', { roomId: id })).error, /expired|never existed/);
+  } finally { sa.close(); sb.close(); }
 });

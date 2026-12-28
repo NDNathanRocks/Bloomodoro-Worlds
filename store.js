@@ -9,7 +9,7 @@ export async function openStore({ databaseUrl, dataDir }) {
 }
 
 class Cache {
-  constructor() { this.users = new Map(); this.rooms = new Map(); this.dirty = new Set(); this.timer = null; }
+  constructor() { this.users = new Map(); this.rooms = new Map(); this.dirty = new Set(); this.timer = null; this.pending = new Map(); this.gone = new Set(); }
   mark(kind, id) {
     this.dirty.add(kind + ':' + id);
     clearTimeout(this.timer);
@@ -33,33 +33,50 @@ class PgStore extends Cache {
     console.log('Store: Postgres');
     return this;
   }
-  async getUser(id) {
-    if (this.users.has(id)) return this.users.get(id);
-    const r = await this.pool.query('select data from fg_users where id = $1', [id]);
-    const u = r.rows[0]?.data || null;
-    if (u) this.users.set(id, u);
-    return u;
+  // Two lookups of the same person at once share one query, so every
+  // connection works on the same record instead of overwriting each other.
+  getUser(id) {
+    if (this.users.has(id)) return Promise.resolve(this.users.get(id));
+    const k = 'u:' + id;
+    if (!this.pending.has(k)) this.pending.set(k, this.pool.query('select data from fg_users where id = $1', [id]).then(r => {
+      const u = r.rows[0]?.data || null;
+      if (u && !this.users.has(id)) this.users.set(id, u);
+      return this.users.get(id) || null;
+    }).finally(() => this.pending.delete(k)));
+    return this.pending.get(k);
   }
   putUser(u) { this.users.set(u.id, u); this.mark('u', u.id); }
-  async getRoom(id) {
-    if (this.rooms.has(id)) return this.rooms.get(id);
-    const r = await this.pool.query('select data from fg_rooms where id = $1', [id]);
-    const d = r.rows[0]?.data || null;
-    if (d) this.rooms.set(id, d);
-    return d;
+  getRoom(id) {
+    if (this.rooms.has(id)) return Promise.resolve(this.rooms.get(id));
+    if (this.gone.has(id)) return Promise.resolve(null);
+    const k = 'r:' + id;
+    if (!this.pending.has(k)) this.pending.set(k, this.pool.query('select data from fg_rooms where id = $1', [id]).then(r => {
+      const d = r.rows[0]?.data || null;
+      if (d && !this.rooms.has(id) && !this.gone.has(id)) this.rooms.set(id, d);
+      return this.rooms.get(id) || null;
+    }).finally(() => this.pending.delete(k)));
+    return this.pending.get(k);
   }
-  putRoom(d) { this.rooms.set(d.id, d); this.mark('r', d.id); }
+  putRoom(d) { if (this.gone.has(d.id)) return; this.rooms.set(d.id, d); this.mark('r', d.id); }
+  async deleteRoom(id) { this.gone.add(id); this.rooms.delete(id); await this.pool.query('delete from fg_rooms where id = $1', [id]); }
   async getMeta(id) { const r = await this.pool.query('select data from fg_meta where id = $1', [id]); return r.rows[0]?.data || null; }
   async putMeta(id, data) { await this.pool.query('insert into fg_meta (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()', [id, data]); }
   async listRooms() { const r = await this.pool.query("select data from fg_rooms where data->>'isPublic' = 'true' or data ? 'official' order by updated_at desc limit 60"); return r.rows.map(x => x.data); }
   async flush() {
     const keys = [...this.dirty]; this.dirty.clear();
-    for (const k of keys) {
+    for (const [i, k] of keys.entries()) {
       const [kind, id] = [k.slice(0, 1), k.slice(2)];
+      if (kind === 'm') continue;
       const table = kind === 'u' ? 'fg_users' : 'fg_rooms';
       const data = (kind === 'u' ? this.users : this.rooms).get(id);
       if (!data) continue;
-      await this.pool.query(`insert into ${table} (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()`, [id, data]);
+      try {
+        await this.pool.query(`insert into ${table} (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()`, [id, data]);
+      } catch (e) { // keep what didn't save and try again shortly
+        for (const r of keys.slice(i)) this.dirty.add(r);
+        this.mark(kind, id);
+        throw e;
+      }
     }
   }
 }
@@ -81,7 +98,8 @@ class FileStore extends Cache {
   async getUser(id) { return this.users.get(id) || null; }
   putUser(u) { this.users.set(u.id, u); this.mark('u', u.id); }
   async getRoom(id) { return this.rooms.get(id) || null; }
-  putRoom(d) { this.rooms.set(d.id, d); this.mark('r', d.id); }
+  putRoom(d) { if (this.gone.has(d.id)) return; this.rooms.set(d.id, d); this.mark('r', d.id); }
+  async deleteRoom(id) { this.gone.add(id); this.rooms.delete(id); this.mark('r', id); }
   async getMeta(id) { return this.meta?.[id] || null; }
   async putMeta(id, data) { (this.meta ||= {})[id] = data; this.mark('m', id); }
   async listRooms() { return [...this.rooms.values()].filter(r => r.isPublic || r.official).slice(0, 60); }
