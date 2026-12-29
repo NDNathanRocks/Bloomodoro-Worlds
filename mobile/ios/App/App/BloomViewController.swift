@@ -34,15 +34,24 @@ class BloomViewController: CAPBridgeViewController {
           if (!/Pause/.test(start.textContent)) start.click();
           return 'round started';
         """
-        let log = Logger(subsystem: "com.bloomodoro.worlds", category: "selftest")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            self?.webView?.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
-                switch result {
-                case .success(let value): log.notice("Self-test: \(String(describing: value), privacy: .public)")
-                case .failure(let error): log.error("Self-test failed: \(String(describing: error), privacy: .public)")
-                }
-            }
-        }
+        // Added to the page itself, so it runs once the page is there however slow the Mac is.
+        guard let content = webView?.configuration.userContentController else { return }
+        content.add(SelfTestLog(), name: "selftest")
+        content.addUserScript(WKUserScript(source: """
+        (async () => {
+        \(script)
+        })().then(r => webkit.messageHandlers.selftest.postMessage(r),
+                  e => webkit.messageHandlers.selftest.postMessage('failed: ' + e.message));
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
     #endif
 }
+
+#if DEBUG
+private class SelfTestLog: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        Logger(subsystem: "com.bloomodoro.worlds", category: "selftest")
+            .notice("Self-test \(String(describing: message.body), privacy: .public)")
+    }
+}
+#endif

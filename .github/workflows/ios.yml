@@ -55,7 +55,7 @@ jobs:
           SIMCTL_CHILD_BLOOM_SELFTEST=1 xcrun simctl launch booted com.bloomodoro.worlds
           # Stops as soon as there is an answer, good or bad. The simulator can be slow to draw 3D.
           for i in $(seq 1 240); do
-            grep -qE "Live Activity (started|failed)|Self-test failed" live.log && break
+            grep -qE "Live Activity (started|failed):?|Self-test failed" live.log && break
             sleep 1
           done
           xcrun simctl io booted screenshot shots/1-in-the-app.png
