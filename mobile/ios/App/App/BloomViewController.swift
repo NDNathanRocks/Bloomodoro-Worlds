@@ -1,5 +1,7 @@
 import Capacitor
+import os
 import UIKit
+import WebKit
 
 /// Capacitor's web screen, plus our own native parts.
 class BloomViewController: CAPBridgeViewController {
@@ -15,13 +17,14 @@ class BloomViewController: CAPBridgeViewController {
     /// a person would, so the web app, the bridge and the Live Activity are all tested.
     private func runSelfTest() {
         let script = """
-        (async () => {
-          const wait = async (find, ms = 30000) => {
+          const wait = async (find, ms = 90000) => {
             const until = Date.now() + ms;
             while (Date.now() < until) { const el = find(); if (el) return el; await new Promise(r => setTimeout(r, 250)); }
-            throw new Error('not found: ' + find);
+            throw new Error('not found: ' + find.what);
           };
-          const shown = id => () => { const el = document.getElementById(id); return el && el.offsetParent ? el : null; };
+          const shown = id => Object.assign(() => { const el = document.getElementById(id); return el?.getClientRects().length ? el : null; }, { what: id });
+          // Until the loading screen goes, the forms are not connected yet and would reload the page.
+          await wait(Object.assign(() => document.querySelector('#loading.gone'), { what: 'end of loading' }));
           (await wait(shown('guestName'))).value = 'Sam';
           document.getElementById('guestForm').requestSubmit();
           (await wait(shown('createForm'))).requestSubmit();
@@ -29,10 +32,16 @@ class BloomViewController: CAPBridgeViewController {
           await new Promise(r => setTimeout(r, 2000));
           document.getElementById('dlg').close();
           if (!/Pause/.test(start.textContent)) start.click();
-        })().catch(e => console.error('SELFTEST ' + e.message));
+          return 'round started';
         """
+        let log = Logger(subsystem: "com.bloomodoro.worlds", category: "selftest")
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            self?.webView?.evaluateJavaScript(script + "; null")
+            self?.webView?.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+                switch result {
+                case .success(let value): log.notice("Self-test: \(String(describing: value), privacy: .public)")
+                case .failure(let error): log.error("Self-test failed: \(String(describing: error), privacy: .public)")
+                }
+            }
         }
     }
     #endif

@@ -49,16 +49,20 @@ jobs:
           test -d "$app/PlugIns/BloomLive.appex"
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install booted "$app"
+          xcrun simctl spawn booted log stream --level debug --style compact --predicate 'subsystem == "com.bloomodoro.worlds"' > live.log 2>&1 &
+          logger=$!
+          sleep 3
           SIMCTL_CHILD_BLOOM_SELFTEST=1 xcrun simctl launch booted com.bloomodoro.worlds
-          for i in $(seq 1 45); do
-            xcrun simctl spawn booted log show --last 5m --style compact --predicate 'subsystem == "com.bloomodoro.worlds"' > live.log 2>/dev/null || true
-            grep -q "Live Activity started" live.log && break
-            sleep 2
+          # Stops as soon as there is an answer, good or bad. The simulator can be slow to draw 3D.
+          for i in $(seq 1 240); do
+            grep -qE "Live Activity (started|failed)|Self-test failed" live.log && break
+            sleep 1
           done
           xcrun simctl io booted screenshot shots/1-in-the-app.png
           xcrun simctl launch booted com.apple.Preferences
           sleep 5
           xcrun simctl io booted screenshot shots/2-dynamic-island.png
+          kill $logger || true
           cat live.log
           grep -q "Live Activity started" live.log
       - uses: actions/upload-artifact@v4
