@@ -299,9 +299,19 @@ export class LockScreen {
     this.setSource(src ?? (this.el?.src || null));
     this.play();
     if (!('mediaSession' in navigator)) return;
+    this.keys = Object.keys(handlers || {});
     for (const [k, fn] of Object.entries(handlers || {})) { try { navigator.mediaSession.setActionHandler(k, fn); } catch {} }
   }
-  stop() { if (this.el) this.el.pause(); this.on = false; try { navigator.mediaSession.playbackState = 'none'; } catch {} }
+  // Let go of the lock screen completely, not just pause, so iOS doesn't keep
+  // Bloomodoro as the owner of the Now Playing card once no round is running.
+  stop() {
+    if (this.el) { this.el.pause(); this.el.removeAttribute('src'); try { this.el.load(); } catch {} }
+    this.on = false;
+    if (!('mediaSession' in navigator)) return;
+    try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch {}
+    for (const k of this.keys || []) { try { navigator.mediaSession.setActionHandler(k, null); } catch {} }
+    this.keys = [];
+  }
   update({ title, artist, len, left, paused }) {
     if (!this.on || !('mediaSession' in navigator)) return;
     try {

@@ -41,6 +41,7 @@ const STARTER_COLORS = COSMETICS.color.filter(c => c.level === 1).map(c => c.id)
 
 const sound = new Sound();
 const lock = new LockScreen();
+addEventListener('pagehide', () => { if ((!state || state.phase === 'idle') && !pocketWanted()) lock.stop(); });
 let friendsData = { friends: [], requests: [] }, roundMarks = new Set(), lastXpShown = -1, lockTick = 0, coach = null;
 let conn, world, state = null, me = null, myStats = emptyStats();
 let lastPhase = null, unread = 0, wakeLock = null, installEvt = null, nearId = null;
@@ -1531,7 +1532,7 @@ const pocketWanted = () => sound.on && (store.get('fg.pocket') || (coarse ? 'on'
 lock.onchange = () => sound.setRecorded(!!pocketUrl && lock.playing() && lock.el.src === pocketUrl);
 async function syncPocket() {
   if (!pocketWanted()) {
-    if (lock.el && lock.el.src === pocketUrl) { if (state && state.phase !== 'idle' && store.get('fg.lock') !== 'off') lock.setSource(null); else lock.pause(); }
+    if (lock.el && lock.el.src === pocketUrl) { if (state && state.phase !== 'idle' && store.get('fg.lock') !== 'off') lock.setSource(null); else lock.stop(); }
     sound.setRecorded(false); return;
   }
   const theme = sound.forceTheme || sound.theme || 'meadow';
