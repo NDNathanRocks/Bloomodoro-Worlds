@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloomodoro iPhone mockups</title>
+<meta name="claude:search" content="Clickable mockups for the Bloomodoro iPhone app. Switch between small iPhone, iPhone 17 Pro Max, sideways, iPad and desktop, try Home and the focus timer over the real 3D garden, and compare three Live Activity styles.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<style>
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--petal-tint); color: var(--plum); font: 500 16px/1.4 var(--font); }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 12px 16px; background: var(--milk); }
+h1 { font-size: 20px; font-weight: 800; margin: 0; }
+a { color: var(--leaf); font-weight: 700; } header a { min-height: 44px; display: grid; place-items: center; }
+.set { display: flex; flex-wrap: wrap; gap: 4px; }
+.set button { min-height: 44px; padding: 0 14px; border-radius: 22px; font-weight: 700; font-size: 15px; color: var(--plum-2); }
+.set [aria-pressed=true] { background: var(--plum); color: #fff; }
+#screens { padding: 8px 12px 0; }
+#stage { flex: 1; min-height: 420px; position: relative; overflow: hidden; margin: 8px 0 12px; }
+#device { position: absolute; left: 50%; top: 0; transform-origin: 0 0; background: #111; }
+#device.phone { border-radius: 62px; box-shadow: 0 0 0 10px #1c1520; } #device.small { border-radius: 8px; box-shadow: 0 0 0 10px #1c1520; } #device.pad { border-radius: 28px; box-shadow: 0 0 0 16px #1c1520; } #device.desk { border-radius: 10px; box-shadow: 0 0 0 2px #1c1520; }
+iframe { width: 100%; height: 100%; border: 0; border-radius: inherit; display: block; }
+#cut { position: absolute; background: #000; border-radius: 20px; pointer-events: none; }
+</style>
+</head>
+<body>
+<header><h1>Bloomodoro mockups</h1><div class="set" id="sizes" role="group" aria-label="Device"></div><a href="live.html">Live Activity styles</a><a href="app.html">Full screen</a></header>
+<div class="set" id="screens" role="group" aria-label="Screen"></div>
+<div id="stage"><div id="device"><iframe id="app" src="app.html" title="App mockup"></iframe><i id="cut"></i></div></div>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const sizes = { se: ['Small iPhone', 375, 667, 'small', { t: 20 }], max: ['17 Pro Max', 440, 956, 'phone', { t: 59, b: 34 }], side: ['Sideways', 956, 440, 'phone', { l: 62, r: 62, b: 21 }], ipad: ['iPad', 820, 1180, 'pad', { t: 24, b: 20 }], desk: ['Desktop', 1440, 900, 'desk', {}] };
+  const screens = { home: 'Home', worlds: 'Worlds', friends: 'Friends', you: 'You', slim: 'Timer', open: 'Timer opened', faded: 'Timer faded', react: 'Reactions', chat: 'Chat', done: 'Round done' };
+  let size = 'max', screen = 'home';
+  const send = m => $('app').contentWindow.postMessage(m, '*');
+  function draw() {
+    const row = (o, on, k) => Object.entries(o).map(([id, v]) => `<button data-${k}="${id}" aria-pressed="${id === on}">${Array.isArray(v) ? v[0] : v}</button>`).join('');
+    $('sizes').innerHTML = row(sizes, size, 'size'); $('screens').innerHTML = row(screens, screen, 'screen'); fit();
+  }
+  function fit() {
+    const [, w, h, cls] = sizes[size], s = $('stage'), k = Math.min(1, (s.clientWidth - 40) / w, (s.clientHeight - 36) / h), d = $('device');
+    d.className = cls; d.style.cssText = `width:${w}px;height:${h}px;transform:translate(${-w * k / 2}px, 14px) scale(${k})`;
+    const c = $('cut'); c.hidden = cls !== 'phone'; c.style.cssText = size === 'side' ? 'left:14px;top:157px;width:37px;height:126px' : 'left:157px;top:14px;width:126px;height:37px';
+  }
+  const insets = () => send({ insets: { t: 0, b: 0, l: 0, r: 0, ...sizes[size][4] } });
+  addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.size) { size = b.dataset.size; draw(); insets(); send({ show: screen }); } if (b.dataset.screen) { screen = b.dataset.screen; draw(); send({ show: screen }); } });
+  addEventListener('message', e => { if (e.source !== $('app').contentWindow || !e.data) return; if (e.data.ready) { insets(); send({ show: screen }); } if (screens[e.data.bloom] && e.data.bloom !== screen) { screen = e.data.bloom; draw(); } });
+  addEventListener('resize', fit); draw();
+}
+</script>
+</body>
+</html>

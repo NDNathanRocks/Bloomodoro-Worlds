@@ -91,6 +91,13 @@ around a minute. Live rooms keep it awake while people are focusing.
 4. Authorized JavaScript origins: your Render address (and `http://localhost:3000`).
 5. Copy the Client ID into `GOOGLE_CLIENT_ID` on Render. It redeploys by itself.
 
+## iPhone app
+
+`mobile/` wraps the same web app for iPhone and adds a native Live Activity. GitHub builds it
+on a Mac for the simulator (`.github/workflows/ios.yml`), with no Apple account needed.
+`mobile/NEXT-STEPS.md` lists what the account owner still has to do. Design mockups:
+`npm run mockups`. The 3D code (three.js) is kept in `public/js/vendor/three`.
+
 ## Files
 - `server.js`: web server, rooms over Socket.IO, Google token check, progress
 - `store.js`: Postgres or file storage

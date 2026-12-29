@@ -1,0 +1,45 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Live Activity art</title><link rel="icon" href="data:,">
+<!-- Draws the pictures in art/ from the app's own 3D world. A Live Activity cannot run 3D, so the phone shows ready-made pictures like these. -->
+<script type="importmap">{ "imports": { "three": "./js/vendor/three/three.module.min.js", "three/addons/controls/OrbitControls.js": "./js/vendor/three/OrbitControls.js" } }</script>
+<div style="width:1236px;height:480px;position:relative"><canvas id="c" style="width:100%;height:100%"></canvas><div id="o" hidden></div></div>
+<script type="module">
+import * as THREE from 'three';
+import { World } from './js/world.js';
+const w = new World(document.getElementById('c'), document.getElementById('o'), {});
+w.renderer.setAnimationLoop(null); w.setTheme('meadow'); w.controls.enabled = false;
+const av = a => ({ extra: 'none', pet: 'none', shape: 'round', face: 'happy', hat: 'leaf', accent: '#6b4f3a', aura: 'none', trail: 'none', ...a });
+const M = (id, pos, avatar) => ({ id, name: id, pos, avatar: av(avatar), online: true, status: 'focusing', level: 1 });
+const heads = [M('saffron', [48, 0], { color: '#cdb4f0', hat: 'beret', shape: 'round' }), M('theo', [52, 0], { color: '#a9d0f5', hat: 'cap', shape: 'tall' })];
+w.setMembers([...heads, M('sam', [-2.75, 2.4], { color: '#ffb3c7', pet: 'chick' }), M('juniper', [40, 0], { color: '#9fd3c7', hat: 'flower', extra: 'scarf' }), M('milo', [44, 0], { color: '#f6c177', hat: 'beanie', shape: 'tall' })], 'x');
+const tick = n => { for (let i = 0; i < n; i++) w.frame(); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+w.setGarden({ totalMin: 100, plants: [['tulip', -4.3, 0.6], ['mushroom', -0.7, 2.3], ['sunflower', 2.4, 1.4], ['lily', 1.7, 2.1]].map(([kind, x, z], i) => ({ id: 'p' + i, kind, x, z, g: 0.7, color: ['#ffb3c7', '#ffd86b', '#c9b6ff', '#ff9d7a'][i] })) }, true);
+for (const o of [...w.themeGroup.children, ...w.landmarks.values()]) if (o.isGroup && (o.position.z > 2.5 || o.position.x < -4)) o.visible = false;
+const out = {};
+function aim() { const cam = w.camera; w.controls.target.set(-2.5, 1.95, 0); cam.fov = 28; cam.aspect = 1236 / 480; cam.clearViewOffset(); cam.position.set(-2.5, 3.2, 12.9); cam.lookAt(-2.5, 1.95, 0); cam.updateProjectionMatrix(); }
+w.renderer.setPixelRatio(1); w.renderer.setSize(1236, 480, false); w.resize = () => {};
+const hold = () => { for (const a of w.avatars.values()) { a.manual = true; a.task = null; a.heading = 0.25; a.emote = null; } };
+for (const [n, p] of [0.02, 0.25, 0.5, 0.75, 1].entries()) {
+  w.setPhase('focus', p); w.bloomOpen = p; hold();
+  for (let i = 0; i < 12; i++) { hold(); tick(1); await wait(16); }
+  w.bloomOpen = p; tick(1); aim(); w.renderer.render(w.scene, w.camera); out['scene-' + n] = w.canvas.toDataURL('image/jpeg', 0.86);
+}
+w.setPhase('break', 0); for (let i = 0; i < 200; i++) { hold(); tick(1); await wait(16); }
+aim(); w.renderer.render(w.scene, w.camera); out['scene-done'] = w.canvas.toDataURL('image/jpeg', 0.86);
+
+// cut-outs with a clear background
+const c2 = document.createElement('canvas'), r2 = new THREE.WebGLRenderer({ canvas: c2, alpha: true, antialias: true, preserveDrawingBuffer: true });
+r2.toneMapping = THREE.ACESFilmicToneMapping; r2.toneMappingExposure = 1.05; r2.setClearColor(0, 0);
+const s2 = new THREE.Scene(); s2.add(new THREE.HemisphereLight('#ffe9d0', '#8a7a9a', 1.5)); const sun = new THREE.DirectionalLight('#fff1d6', 2.4); sun.position.set(4, 8, 7); s2.add(sun);
+function cut(name, obj, W, H, y, h, turn = 0) {
+  r2.setSize(W, H, false); const keep = obj.parent, pos = obj.position.clone(), rot = obj.rotation.y; s2.add(obj); obj.position.set(0, 0, 0); obj.rotation.y = turn;
+  const cam = new THREE.OrthographicCamera(-h * W / H / 2, h * W / H / 2, h / 2, -h / 2, 0.1, 50); cam.position.set(0, y + 2.2, 10); cam.lookAt(0, y, 0);
+  r2.render(s2, cam); out[name] = c2.toDataURL('image/png'); keep.add(obj); obj.position.copy(pos); obj.rotation.y = rot;
+}
+function cutHead(name, g) { r2.setSize(120, 120, false); const keep = g.parent, pos = g.position.clone(); s2.add(g); g.position.set(0, 0, 0); const cam = new THREE.OrthographicCamera(-2.1, 2.1, 2.1, -2.1, 0.1, 50); cam.position.set(0, 5, 10); cam.lookAt(0, 0.35, 0); r2.render(s2, cam); out[name] = c2.toDataURL('image/png'); keep.add(g); g.position.copy(pos); }
+for (const id of ['sam', 'juniper', 'milo']) { const g = w.avatars.get(id).group; cut(id, g, 240, 320, 1.12, 2.75); cut(id + '-walk', g, 240, 320, 1.12, 2.75, 0.95); }
+for (const id of ['sam', 'juniper', 'milo', 'saffron', 'theo']) { const a = w.avatars.get(id); cut('face-' + id, a.group, 180, 180, a.headY - 0.72, 1.3); }
+for (const [n, p] of [0.02, 0.25, 0.5, 0.75, 1].entries()) { w.setPhase('focus', p); w.bloomOpen = p; w.halo.visible = w.beam.visible = false; tick(1); w.bloomOpen = p; w.halo.visible = w.beam.visible = false; cutHead('bloom-' + n, w.bloomHead); }
+cut('chick-walk', w.avatars.get('sam').pet, 160, 160, 0.3, 0.95, 0.95);
+self.art = out;
+</script>
