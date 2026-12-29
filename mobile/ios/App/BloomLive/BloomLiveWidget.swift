@@ -64,7 +64,10 @@ private struct SmallMark: View {
 
     var body: some View {
         switch state.style {
-        case .garden: Art(name: "bloom-\(done ? 4 : state.scene).png")
+        case .garden:
+            // The bud is drawn small inside its picture, so it is enlarged until it opens.
+            let step = done ? 4 : state.scene
+            Art(name: "bloom-\(step).png").scaleEffect([2.6, 2.2, 1.8, 1.5, 1.4][step])
         case .flower: PetalFlower(open: state.petals(done: done), closed: .white.opacity(0.28))
         case .walk: if done { Campfire(lit: false) } else { Art(name: "chick.png") }
         }

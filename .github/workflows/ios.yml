@@ -69,6 +69,9 @@ jobs:
           sim 120 launch booted com.apple.Preferences || true
           sleep 5
           sim 60 io booted screenshot shots/2-dynamic-island.png || true
+          # The simulator can take a while to draw the counting text, so look again later.
+          sleep 45
+          sim 60 io booted screenshot shots/3-dynamic-island-later.png || true
           kill $logger || true
           cat live.log
           grep -q "Live Activity started" live.log

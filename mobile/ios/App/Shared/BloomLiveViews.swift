@@ -177,7 +177,7 @@ struct LockScreenView: View {
             } else {
                 Countdown(state: state, done: false).font(.system(size: clock, weight: .heavy, design: .rounded)).minimumScaleFactor(0.7)
             }
-            Text(done ? state.subtitle : "\(state.title(done: false)) in \(state.subtitle)").font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1)
+            Text(done ? state.subtitle : "\(state.title(done: false)) in \(state.subtitle)").font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(state.style == .garden ? 0.45 : 0), radius: 6, y: 1)
