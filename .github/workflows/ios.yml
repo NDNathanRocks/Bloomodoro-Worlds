@@ -70,7 +70,8 @@ jobs:
           sleep 5
           sim 60 io booted screenshot shots/2-dynamic-island.png || true
           unset SIMCTL_CHILD_BLOOM_SELFTEST
-          for v in a b c d e; do
+          # Without music the island has room for the countdown too.
+          for v in garden flower walk; do
             sim 30 terminate booted com.bloomodoro.worlds || true
             export SIMCTL_CHILD_BLOOM_ISLAND=$v
             sim 60 launch booted com.bloomodoro.worlds || true

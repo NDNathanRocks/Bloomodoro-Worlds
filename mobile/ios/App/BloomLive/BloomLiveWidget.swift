@@ -46,32 +46,46 @@ struct BloomLiveWidget: Widget {
             } compactTrailing: {
                 IslandClock(state: state, done: done)
             } minimal: {
-                SmallMark(state: state, done: done).frame(width: 22, height: 22)
+                RingMark(state: state, done: done).frame(width: 24, height: 24)
             }
             .keylineTint(LiveColor.petal)
         }
     }
 }
 
+/// The time beside the camera. A counting text asks for as much room as it can get, so
+/// hidden digits of the same size hold exactly the space it needs.
 private struct IslandClock: View {
     let state: LiveState
     let done: Bool
 
     var body: some View {
-        // TEMPORARY: compares ways to draw the countdown, picked by the automated build.
-        switch state.theme {
-        case "island-a": Text("12:34").font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(LiveColor.petalSoft)
-        case "island-b": Text(state.endsAt, style: .timer).font(.system(size: 14, weight: .bold)).frame(width: 46)
-        case "island-c": Text(timerInterval: state.startsAt...state.endsAt, countsDown: true).frame(maxWidth: 46)
-        case "island-d":
-            Text("00:00").font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().hidden()
-                .overlay(alignment: .trailing) { Text(timerInterval: state.startsAt...state.endsAt, countsDown: true).font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(LiveColor.petalSoft) }
-        default:
-            Countdown(state: state, done: done)
+        if done {
+            Countdown(state: state, done: true).foregroundStyle(LiveColor.leaf)
+        } else {
+            Text(state.endsAt.timeIntervalSince(state.startsAt) >= 3600 ? "0:00:00" : "00:00").monospacedDigit().hidden()
+                .overlay(alignment: .trailing) { Countdown(state: state, done: false).multilineTextAlignment(.trailing).foregroundStyle(LiveColor.petalSoft) }
                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(LiveColor.petalSoft)
-                .frame(width: 46, alignment: .trailing)
-                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+/// The smallest form. iOS uses it whenever something else is in the island too, and the
+/// app's own music counts, so a ring that empties by itself shows how much is left.
+private struct RingMark: View {
+    let state: LiveState
+    let done: Bool
+
+    var body: some View {
+        ZStack {
+            if done || state.pausedLeft != nil {
+                Circle().stroke(done ? LiveColor.leaf : LiveColor.honey, lineWidth: 2.5)
+            } else {
+                ProgressView(timerInterval: state.startsAt...state.endsAt, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.circular)
+                    .tint(LiveColor.petal)
+            }
+            SmallMark(state: state, done: done).frame(width: 14, height: 14)
         }
     }
 }

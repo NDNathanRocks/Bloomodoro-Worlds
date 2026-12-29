@@ -11,10 +11,11 @@ class BloomViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(BloomLivePlugin())
         #if DEBUG
         if ProcessInfo.processInfo.environment["BLOOM_SELFTEST"] == "1" { runSelfTest() }
-        if let version = ProcessInfo.processInfo.environment["BLOOM_ISLAND"] {
+        // A round with no music playing, which iOS draws in its wider form.
+        if let style = LiveState.Style(rawValue: ProcessInfo.processInfo.environment["BLOOM_ISLAND"] ?? "") {
             Task {
                 for old in Activity<BloomActivityAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
-                let state = LiveState(phase: .focus, startsAt: .now, endsAt: .now.addingTimeInterval(1500), pausedLeft: nil, worldName: "Test", theme: "island-\(version)", people: 1)
+                let state = LiveState(phase: .focus, startsAt: .now, endsAt: .now.addingTimeInterval(1500), pausedLeft: nil, worldName: "Test", theme: "meadow", people: 1, style: style, stage: 5)
                 _ = try? Activity.request(attributes: BloomActivityAttributes(roomId: "test"), content: .init(state: state, staleDate: state.endsAt), pushType: nil)
             }
         }
