@@ -44,16 +44,34 @@ struct BloomLiveWidget: Widget {
             } compactLeading: {
                 SmallMark(state: state, done: done).frame(width: 24, height: 24)
             } compactTrailing: {
-                // A set width: a counting text otherwise asks for the whole island and vanishes.
-                Countdown(state: state, done: done)
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(LiveColor.petalSoft)
-                    .frame(width: 46, alignment: .trailing)
-                    .multilineTextAlignment(.trailing)
+                IslandClock(state: state, done: done)
             } minimal: {
                 SmallMark(state: state, done: done).frame(width: 22, height: 22)
             }
             .keylineTint(LiveColor.petal)
+        }
+    }
+}
+
+private struct IslandClock: View {
+    let state: LiveState
+    let done: Bool
+
+    var body: some View {
+        // TEMPORARY: compares ways to draw the countdown, picked by the automated build.
+        switch state.theme {
+        case "island-a": Text("12:34").font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(LiveColor.petalSoft)
+        case "island-b": Text(state.endsAt, style: .timer).font(.system(size: 14, weight: .bold)).frame(width: 46)
+        case "island-c": Text(timerInterval: state.startsAt...state.endsAt, countsDown: true).frame(maxWidth: 46)
+        case "island-d":
+            Text("00:00").font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().hidden()
+                .overlay(alignment: .trailing) { Text(timerInterval: state.startsAt...state.endsAt, countsDown: true).font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(LiveColor.petalSoft) }
+        default:
+            Countdown(state: state, done: done)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundStyle(LiveColor.petalSoft)
+                .frame(width: 46, alignment: .trailing)
+                .multilineTextAlignment(.trailing)
         }
     }
 }

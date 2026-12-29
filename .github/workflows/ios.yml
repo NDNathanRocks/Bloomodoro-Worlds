@@ -69,9 +69,16 @@ jobs:
           sim 120 launch booted com.apple.Preferences || true
           sleep 5
           sim 60 io booted screenshot shots/2-dynamic-island.png || true
-          # The simulator can take a while to draw the counting text, so look again later.
-          sleep 45
-          sim 60 io booted screenshot shots/3-dynamic-island-later.png || true
+          unset SIMCTL_CHILD_BLOOM_SELFTEST
+          for v in a b c d e; do
+            sim 30 terminate booted com.bloomodoro.worlds || true
+            export SIMCTL_CHILD_BLOOM_ISLAND=$v
+            sim 60 launch booted com.bloomodoro.worlds || true
+            sleep 6
+            sim 60 launch booted com.apple.Preferences || true
+            sleep 8
+            sim 60 io booted screenshot "shots/island-$v.png" || true
+          done
           kill $logger || true
           cat live.log
           grep -q "Live Activity started" live.log
