@@ -33,10 +33,17 @@ class BloomViewController: CAPBridgeViewController {
           document.getElementById('dlg').close();
           return 'round started';
         """
-        LivePreviews.save()
+        // A moment later, so drawing the previews never holds up the app opening.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            LivePreviews.save()
+            Logger(subsystem: "com.bloomodoro.worlds", category: "selftest").notice("Previews saved")
+        }
         // Added to the page itself, so it runs once the page is there however slow the Mac is.
         guard let content = webView?.configuration.userContentController else { return }
         content.add(SelfTestLog(), name: "selftest")
+        // The simulator draws 3D without a graphics chip, so the test uses the calmer visuals.
+        content.addUserScript(WKUserScript(source: "localStorage.setItem('fg.calm', 'on'); localStorage.setItem('fg.calmChecked', '1'); localStorage.setItem('fg.len', '25');", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: """
         (async () => {
         \(script)

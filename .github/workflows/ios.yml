@@ -43,26 +43,32 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*(Bloom|App/)|BUILD" 
       - name: Play a round
+        # A stuck simulator fails this step, and what it managed to do is still uploaded.
+        timeout-minutes: 14
         run: |
+          # Runs one simulator command with a limit in seconds, and says when it began.
+          sim() { local s=$1; shift; echo "$(date +%T) simctl $*"; perl -e 'alarm shift; exec @ARGV' "$s" xcrun simctl "$@"; }
           app="$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/App.app"
           mkdir -p shots
           test -d "$app/PlugIns/BloomLive.appex"
-          xcrun simctl bootstatus "$DEVICE"
-          xcrun simctl install booted "$app"
+          sim 180 bootstatus "$DEVICE"
+          sim 120 install booted "$app"
           xcrun simctl spawn booted log stream --level debug --style compact --predicate 'subsystem == "com.bloomodoro.worlds"' > live.log 2>&1 &
           logger=$!
           sleep 3
-          SIMCTL_CHILD_BLOOM_SELFTEST=1 xcrun simctl launch booted com.bloomodoro.worlds
+          export SIMCTL_CHILD_BLOOM_SELFTEST=1
+          sim 180 launch booted com.bloomodoro.worlds
           # Stops as soon as there is an answer, good or bad. The simulator can be slow to draw 3D.
           for i in $(seq 1 240); do
             grep -qE "Live Activity (started|failed):?|Self-test failed" live.log && break
             sleep 1
           done
-          xcrun simctl io booted screenshot shots/1-in-the-app.png
-          xcrun simctl launch booted com.apple.Preferences
+          cat live.log
+          sim 60 io booted screenshot shots/1-in-the-app.png || true
+          cp -R "$(sim 30 get_app_container booted com.bloomodoro.worlds data | tail -1)/Documents/live" shots/live || true
+          sim 120 launch booted com.apple.Preferences || true
           sleep 5
-          xcrun simctl io booted screenshot shots/2-dynamic-island.png
-          cp -R "$(xcrun simctl get_app_container booted com.bloomodoro.worlds data)/Documents/live" shots/live || true
+          sim 60 io booted screenshot shots/2-dynamic-island.png || true
           kill $logger || true
           cat live.log
           grep -q "Live Activity started" live.log
