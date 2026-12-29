@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { io } from 'socket.io-client';
 
 const PORT = 4100 + Math.floor(Math.random() * 800);
@@ -45,6 +46,35 @@ test('guest sign-up works and the bot trap and reserved names are refused', asyn
 test('API writes from another site are refused', async () => {
   const r = await fetch(BASE + '/api/auth/guest', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{"name":"x"}' });
   assert.equal(r.status, 403);
+});
+
+test('the iPhone app may use the API, and nobody else gets the same pass', async () => {
+  const app = 'capacitor://localhost';
+  const ask = origin => fetch(BASE + '/api/auth/guest', { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,authorization' } });
+  const pre = await ask(app);
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), app);
+  assert.match(pre.headers.get('access-control-allow-headers'), /authorization/);
+  const r = await fetch(BASE + '/api/auth/guest', { method: 'POST', headers: { 'content-type': 'application/json', origin: app }, body: '{"name":"Mika"}' });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), app);
+  const { token } = await r.json();
+  const join = (origin, transports) => new Promise(res => { const s = io(BASE, { auth: { token }, transports, extraHeaders: { origin }, reconnection: false, forceNew: true }); s.once('connect', () => { s.close(); res(true); }); s.once('connect_error', () => { s.close(); res(false); }); });
+  assert.equal(await join(app, ['websocket']), true);
+  assert.equal(await join(app, ['polling']), true);
+  for (const bad of ['https://evil.example', 'http://localhost', 'https://localhost', 'capacitor://evil', 'capacitor://localhost.evil.example', 'ionic://localhost', 'null']) {
+    assert.equal((await ask(bad)).headers.get('access-control-allow-origin'), null, bad);
+    const post = await fetch(BASE + '/api/auth/guest', { method: 'POST', headers: { 'content-type': 'application/json', origin: bad }, body: '{"name":"Mika"}' });
+    assert.equal(post.status, 403, bad);
+    assert.equal(await join(bad, ['websocket']), false, bad);
+  }
+});
+
+test('the page only allows its own code, and its security stamp matches', async () => {
+  const r = await fetch(BASE + '/'), csp = r.headers.get('content-security-policy'), html = await r.text();
+  assert.doesNotMatch(csp + html, /jsdelivr/);
+  const inline = html.replace(/\r\n/g, '\n').match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]; // browsers read line endings this way
+  assert.ok(csp.includes(`'sha256-${createHash('sha256').update(inline).digest('base64')}'`));
 });
 
 test('two friends can share a world, chat, and the filter holds', async () => {

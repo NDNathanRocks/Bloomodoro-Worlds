@@ -1,5 +1,6 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
-import { createConnection, store } from './net.js';
+import { createConnection, store, IN_APP, SERVER, SITE } from './net.js';
+import { LiveRound } from './live.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
@@ -74,7 +75,7 @@ async function boot() {
   wireConnection();
   wireRoomUI();
   applyCalm();
-  if ('serviceWorker' in navigator && conn.mode === 'live') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && conn.mode === 'live' && !IN_APP) navigator.serviceWorker.register('sw.js').catch(() => {});
   watchForUpdates();
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
   await conn.restore();
@@ -132,7 +133,7 @@ function roomFromUrl() {
   const q = new URLSearchParams(location.search).get('room');
   return q && /^[A-Za-z0-9]{4,12}$/.test(q) ? q.toLowerCase() : null;
 }
-function inviteLink(id) { return `${location.origin}${location.pathname}?room=${id}`; }
+function inviteLink(id) { return `${SITE}/?room=${id}`; }
 function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 22 ? 'Good evening' : 'Hello, night owl'; }
 
 // ---------------------------------------------------------------- welcome
@@ -158,7 +159,7 @@ function showWelcome(invited) {
       $('lede').textContent = `You’re invited to “${w.name}” in ${w.label}. ${who ? who + (w.focusing ? ', focusing. ' : '. ') : ''}Pick a name and hop in.`;
     });
   }
-  if (conn.config.googleClientId) setupGoogle(invited);
+  if (conn.config.googleClientId && !IN_APP) setupGoogle(invited); // Google blocks its web button inside apps
   $('haveCode').hidden = conn.mode !== 'live';
   $('haveCode').onclick = () => openRedeem(invited);
   $('guestForm').onsubmit = async e => {
@@ -365,6 +366,7 @@ function timeLeft() {
   if (state.pausedLeft) return { left: state.pausedLeft, len };
   return { left: Math.max(0, state.endsAt - conn.serverNow()), len };
 }
+const live = new LiveRound();
 const dur = min => min < 60 ? `${Math.round(min)} min` : `${Math.round(min / 6) / 10}h`;
 const fmt = ms => { const s = Math.ceil(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -404,6 +406,7 @@ function renderTimer() {
   $('clock').classList.toggle('final', ph === 'focus' && !paused && left < 10500 && left > 0);
   gamify(ph, paused, left, len, progress);
   updateLock(ph, paused, left, len);
+  live.update(state, { left, len });
   $('breatheBtn').hidden = ph !== 'break';
   $('fsBtn').hidden = ph !== 'focus';
   renderFocusScreen();
@@ -741,7 +744,7 @@ function wireRoomUI() {
   $('skipBtn').onclick = () => confirmDlg('Skip ahead?', state.phase === 'focus' ? 'Skipping moves everyone to a break, and this round won’t grow the garden.' : 'This ends the break for everyone.', 'Skip', () => conn.act({ type: 'skip' }));
   $('timerSettingsBtn').onclick = openTimerSettings;
   $('inviteBtn').onclick = invite;
-  $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
+  $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; live.update(null, {}); $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
   $('soundBtn').onclick = openSound;
   $('levelBtn').onclick = openJourney;
   $('goalChip').onclick = openJourney;
@@ -945,7 +948,7 @@ async function worldCard() {
 }
 async function openMyQR() {
   if (conn.mode !== 'live' || !conn.user?.friendCode) return toast('Friend codes work in the live app.');
-  const url = `${location.origin}/?friend=${encodeURIComponent(conn.user.friendCode)}`;
+  const url = `${SITE}/?friend=${encodeURIComponent(conn.user.friendCode)}`;
   const me = myPicData();
   const card = await qrCard({ url, title: `Be friends with ${me.name}`, sub: 'Scan to add me on Bloomodoro', color: profile.avatar?.color || '#c8674a', accent: profile.avatar?.accent || '#f3b6a0', person: me });
   dialog(`<h2>Your friend code</h2><p>When a friend scans this with their phone camera, you’re friends straight away. Only share it with people you know.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="Your friend QR code">
@@ -987,7 +990,7 @@ function openSettings(tab = 'profile') {
       ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
       <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
     return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. To play on another phone, computer or the Home Screen app, use a one-time code below, or sign in with Google on the start screen.'}</p>
-      <div class="menuList"><button type="button" class="btn" id="stInstall">Add to Home Screen</button><button type="button" class="btn" id="stRefresh">Refresh the app</button>${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
+      <div class="menuList">${IN_APP ? '' : '<button type="button" class="btn" id="stInstall">Add to Home Screen</button><button type="button" class="btn" id="stRefresh">Refresh the app</button>'}${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
       <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
   };
   const html = () => `<div class="settings"><h2>Profile and settings</h2><div class="avTabs stTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="stBody">${body()}</div>
@@ -1464,11 +1467,11 @@ async function refreshApp() {
 }
 let updateShown = false;
 function watchForUpdates() {
-  if (conn.mode !== 'live' || !conn.config?.build) return;
+  if (IN_APP || conn.mode !== 'live' || !conn.config?.build) return; // the app updates through the App Store
   const check = async () => {
     if (updateShown || document.hidden) return;
     try {
-      const c = await (await fetch('/api/config', { cache: 'no-store' })).json();
+      const c = await (await fetch(SERVER + '/api/config', { cache: 'no-store' })).json();
       if (!c.build || c.build === conn.config.build) return;
       if (state?.phase === 'focus' && !state.pausedLeft) return; // wait for the break
       updateShown = true;
@@ -1502,7 +1505,7 @@ function maybeShowNews() {
 }
 
 // ------------------------------------------------------- add to Home Screen
-function standaloneMode() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone; }
+function standaloneMode() { return IN_APP || matchMedia('(display-mode: standalone)').matches || navigator.standalone; }
 function maybeAskInstall() {
   if (standaloneMode() || conn.mode !== 'live') return;
   const last = +(store.get('fg.installAsk') || 0);
@@ -1802,7 +1805,7 @@ async function shareCard(out) {
   const wk = weekData(), max = Math.max(30, ...wk.map(w => w.min));
   wk.forEach((w, i) => { const h = Math.max(10, (w.min / max) * 120); g.fillStyle = w.today ? '#6f9a62' : '#f3b6a0'; roundRect(g, cx + 64 + i * 118, cy + 720 - h, 84, h, Math.min(18, h / 2)); g.fill(); });
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `600 44px ${sans}`; g.fillText('focus with me 🌱', W / 2, 1860 - 10);
-  g.globalAlpha = 0.85; g.font = `500 32px ${sans}`; g.fillText(location.host, W / 2, 1905 - 10); g.globalAlpha = 1; g.textAlign = 'left';
+  g.globalAlpha = 0.85; g.font = `500 32px ${sans}`; g.fillText(new URL(SITE).host, W / 2, 1905 - 10); g.globalAlpha = 1; g.textAlign = 'left';
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   const file = new File([blob], 'bloomodoro.png', { type: 'image/png' });
   try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `My ${APP} garden`, text: `Focus with me on ${APP} 🌱`, url: location.origin }); return; } } catch (e) { if (e.name === 'AbortError') return; }
@@ -1825,7 +1828,7 @@ function openRename() {
 
 function openMenu() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const standalone = standaloneMode();
   const host = state.hostId === me && !state.official;
   const row = (id, icon, label, sub = '', extra = '') => `<button type="button" class="mRow" id="${id}" ${extra}><span class="mIc">${icon}</span><span class="mTx"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="mGo">›</span></button>`;
   dialog(`<div class="menuHead"><h2>${esc(state.name)}</h2><p class="fine">${esc(THEME_INFO[state.theme].label)} · ${state.garden.plants.length} plants · ${dur(state.garden.totalMin)} grown together</p></div>

@@ -1,0 +1,72 @@
+name: iPhone app
+# Builds for the simulator, which needs no Apple account, then plays through a
+# round on it to check that the app and its Live Activity really start.
+on:
+  push:
+    branches: [ios-foundation]
+    paths: ['mobile/**', 'public/**', '.github/workflows/ios.yml', 'package-lock.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # Empty on purpose: the build plays the offline demo and never touches the live site.
+      BLOOM_SERVER: ''
+      DEVICE: iPhone 17 Pro Max
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+      - name: Install
+        run: npm ci & a=$!; (cd mobile && npm ci) & b=$!; wait $a && wait $b
+      - name: Start the simulator early, while the app builds
+        run: xcodebuild -version && (xcrun simctl boot "$DEVICE" || true)
+      - name: Gather the web app
+        run: npm run sync
+        working-directory: mobile
+      - name: Build
+        working-directory: mobile/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild build -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*(Bloom|App/)|BUILD" 
+      - name: Play a round
+        run: |
+          app="$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/App.app"
+          mkdir -p shots
+          test -d "$app/PlugIns/BloomLive.appex"
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install booted "$app"
+          SIMCTL_CHILD_BLOOM_SELFTEST=1 xcrun simctl launch booted com.bloomodoro.worlds
+          for i in $(seq 1 45); do
+            xcrun simctl spawn booted log show --last 5m --style compact --predicate 'subsystem == "com.bloomodoro.worlds"' > live.log 2>/dev/null || true
+            grep -q "Live Activity started" live.log && break
+            sleep 2
+          done
+          xcrun simctl io booted screenshot shots/1-in-the-app.png
+          xcrun simctl launch booted com.apple.Preferences
+          sleep 5
+          xcrun simctl io booted screenshot shots/2-dynamic-island.png
+          cat live.log
+          grep -q "Live Activity started" live.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            shots
+            live.log
+            ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
