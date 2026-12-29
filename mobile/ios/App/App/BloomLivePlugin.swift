@@ -34,7 +34,9 @@ public class BloomLivePlugin: CAPPlugin, CAPBridgedPlugin {
             pausedLeft: call.getBool("paused") == true ? left : nil,
             worldName: String((call.getString("worldName") ?? "Bloomodoro").prefix(40)),
             theme: call.getString("theme") ?? "meadow",
-            people: max(1, call.getInt("people") ?? 1)
+            people: max(1, call.getInt("people") ?? 1),
+            style: .init(rawValue: call.getString("style") ?? "") ?? .garden,
+            stage: min(11, max(0, call.getInt("stage") ?? 0))
         )
         enqueue { [log] in
             // While paused there is no end to wait for, so it never goes stale.

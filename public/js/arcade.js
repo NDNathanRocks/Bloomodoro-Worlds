@@ -68,7 +68,7 @@ class Game {
   stop() { this.on = false; this.offs.forEach(f => f()); }
   bg() { const g = this.g, gr = g.createLinearGradient(0, 0, 0, this.H); gr.addColorStop(0, this.skin.bg[0]); gr.addColorStop(1, this.skin.bg[1]); g.fillStyle = gr; g.fillRect(0, 0, this.W, this.H); }
   emoji(e, x, y, s) { const g = this.g; g.font = `${s}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, x, y); }
-  text(t, x, y, s = 16, c = '#fff', a = 'center') { const g = this.g; g.font = `600 ${s}px Inter, system-ui, sans-serif`; g.fillStyle = c; g.textAlign = a; g.textBaseline = 'middle'; g.fillText(t, x, y); }
+  text(t, x, y, s = 16, c = '#fff', a = 'center') { const g = this.g; g.font = `600 ${s}px Rounded, system-ui, sans-serif`; g.fillStyle = c; g.textAlign = a; g.textBaseline = 'middle'; g.fillText(t, x, y); }
   pop(x, y, txt, c = '#fff') { (this.pops ||= []).push({ x, y, txt, c, life: 0.8 }); }
   drawPops(dt) { for (const p of this.pops || []) { p.life -= 0.016; p.y -= 0.6; this.g.globalAlpha = Math.max(0, p.life / 0.8); this.text(p.txt, p.x, p.y, 18, p.c); } this.g.globalAlpha = 1; this.pops = (this.pops || []).filter(p => p.life > 0); }
 }

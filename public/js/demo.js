@@ -109,7 +109,7 @@ export class DemoConnection {
 
   tutorialDone() { if (this.user.stats.tutorial) return; this.user.stats.tutorial = true; const from = levelFromXp(this.user.stats.xp || 0); this.user.stats.xp = (this.user.stats.xp || 0) + 15; this.saveUser(); this.fire('stats', this.user.stats); this.fire('progress', { fromLevel: from, toLevel: levelFromXp(this.user.stats.xp), newBadges: [], unlocks: [], bonus: 15 }); }
   friend() {}
-  async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, level: f.level, week: [312, 185, 96][i], streak: [6, 3, 1][i], online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '' })), requests: [] }; }
+  async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, avatar: f.avatar, level: f.level, week: [312, 185, 96][i], streak: [6, 3, 1][i], online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '' })), requests: [] }; }
   async saveProfile(d) { const u = this.user; if (d.name) u.name = String(d.name).slice(0, 24); if (d.about != null) u.about = String(d.about).slice(0, 60); if (d.pic) u.pic = d.pic; if (d.privacy) u.privacy = d.privacy; u.friendCode = 'demo'; this.saveUser(); return u; }
   async deleteAccount() { this.signOut(); }
   async friendCode() { return { error: 'Friend codes work in the live app.' }; }

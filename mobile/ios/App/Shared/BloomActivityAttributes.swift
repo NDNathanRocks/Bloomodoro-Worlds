@@ -6,6 +6,8 @@ import Foundation
 struct BloomActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         enum Phase: String, Codable { case focus, rest }
+        /// What grows on the lock screen. Picked in the app's settings.
+        enum Style: String, Codable { case garden, flower, walk }
 
         var phase: Phase
         /// The phone counts between these two times by itself, with no updates needed.
@@ -17,6 +19,9 @@ struct BloomActivityAttributes: ActivityAttributes {
         var theme: String
         /// Everyone in the round, including you.
         var people: Int
+        var style: Style = .garden
+        /// Twelfths of the round that have passed, 0 to 11.
+        var stage: Int = 0
     }
 
     var roomId: String

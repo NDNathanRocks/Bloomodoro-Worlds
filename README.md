@@ -104,6 +104,7 @@ on a Mac for the simulator (`.github/workflows/ios.yml`), with no Apple account 
 - `public/js/room.js`: room and timer rules, shared by the server and the offline demo
 - `public/js/progression.js`: levels, XP, cosmetics, pets, milestones
 - `public/js/world.js`: the three.js worlds, plants, landmarks, characters and pets
+- `public/js/look.js`: light, dark or match the device · `shell.js`: small rules behind Home and the timer bar
 - `public/js/main.js`: screens and controls · `audio.js`: sounds · `net.js` / `demo.js`: connections
 
 ## v5: focus tools, safety and a friendlier social bar

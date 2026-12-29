@@ -2,8 +2,10 @@
 
 Nothing here is done yet. The only cost is Apple's $99 a year. Never paste a password or key into a chat or into this public repo.
 
-## 1. Pick a look
-Open the mockups and choose one Live Activity style: Your garden, One flower or The walk. Note anything to change on Home or the timer. The redesign starts after that.
+## 1. Try the new look
+The redesign is built into the app on this branch: Home with its four tabs, the timer bar that gets out of the way, a light pastel look and an optional dark one (You, then Look). All three lock screen styles are in, and people pick one under You, then "Lock screen flower".
+
+While a round runs, the lock screen picture moves on twelve times. The countdown never needs the app, but the picture only moves while the app is still running. Moving it with the app closed needs Apple's push service, which comes after step 3.
 
 ## 2. Make a support Gmail
 1. Create a new Gmail just for the app. Don't use a personal one, because this address is public in the App Store.

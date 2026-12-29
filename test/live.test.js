@@ -7,9 +7,17 @@ const state = (over = {}) => ({ id: 'abcd1234', name: 'Study club', theme: 'reef
 const len = 25 * 60000;
 
 test('describes a round in seconds, counting only people who are here', () => {
-  assert.deepEqual(liveRound(state(), { left: 60000, len }), { roomId: 'abcd1234', phase: 'focus', paused: false, left: 60, length: 1500, worldName: 'Study club', theme: 'reef', people: 2 });
+  assert.deepEqual(liveRound(state(), { left: 60000, len }), { roomId: 'abcd1234', phase: 'focus', paused: false, left: 60, length: 1500, worldName: 'Study club', theme: 'reef', style: 'garden', stage: 11, people: 2 });
   assert.equal(liveRound(state({ phase: 'idle' }), { left: len, len }), null);
   assert.equal(liveRound(state(), { left: len + 900, len }).left, 1500, 'a small clock gap never makes the round longer than it is');
+});
+
+test('the picture moves on twelve times a round, and changes with the style you picked', () => {
+  const calls = [], live = new LiveRound((m, d) => { calls.push(d); });
+  for (let left = len; left > 0; left -= 1000) live.update(state(), { left, len });
+  assert.deepEqual(calls.map(c => c.stage), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  live.style = 'walk'; live.update(state(), { left: 1000, len });
+  assert.equal(calls.at(-1).style, 'walk');
 });
 
 test('tells the phone once per change, not every tick', () => {

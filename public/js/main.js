@@ -1,6 +1,7 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, store, IN_APP, SERVER, SITE } from './net.js';
-import { LiveRound } from './live.js';
+import { LiveRound, LIVE_STYLES } from './live.js';
+import { LENGTHS, breaksFor, flowerBed, hoursMin, spaceBeside, mainAction } from './shell.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
@@ -26,6 +27,15 @@ const ICONS = {
   more: svg('<path d="M12 5v14M5 12h14"/>'),
   board: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
   share: svg('<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
+  home: svg('<path d="M4 11l8-7 8 7v8a1.5 1.5 0 01-1.5 1.5h-13A1.5 1.5 0 014 19z"/>'),
+  worlds: svg('<circle cx="12" cy="12" r="8"/><path d="M4.5 14c4 2.500 11 2.500 15 0M12 4c-3 5-3 11 0 16"/>'),
+  friends: svg('<circle cx="9" cy="9" r="4"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5.500a4 4 0 010 7M18 14.500c2 .8 3.200 2.600 3.500 5.500"/>'),
+  you: svg('<path d="M12 21v-8M12 13c-5 0-7-3-7-7 4 0 7 2 7 7zM12 15c4 0 6.500-2.500 6.500-6-3.500 0-6.500 2-6.500 6z"/>'),
+  play: svg('<path d="M7 5l12 7-12 7z"/>'),
+  pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><path d="M8 6v12M16 6v12"/></svg>',
+  hand: svg('<path d="M7 12V6.500a1.500 1.500 0 013 0V11V4.500a1.500 1.500 0 013 0V11V5.500a1.500 1.500 0 013 0V12V8.500a1.500 1.500 0 013 0V14a7 7 0 01-7 7c-3 0-4.500-1.500-6-4l-2-3.500a1.500 1.500 0 012.500-1.500z"/>'),
+  smile: svg('<circle cx="12" cy="12" r="8.500"/><path d="M8.500 14c1.500 2.500 5.500 2.500 7 0M9 9.500v.1M15 9.500v.1"/>'),
+  chat: svg('<path d="M4 6.500A2.500 2.500 0 016.500 4h11A2.500 2.500 0 0120 6.500v7a2.500 2.500 0 01-2.500 2.500H11l-4.500 4V16A2.500 2.500 0 014 13.500z"/>'),
   shuffle: svg('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
 };
 const REACT_GROUPS = [
@@ -58,8 +68,8 @@ const myLevel = () => levelInfo(myStats.xp || 0);
 // ------------------------------------------------------------------ boot
 
 async function boot() {
-  for (const [id, ic] of [['leaveBtn', 'back'], ['soundBtn', 'soundOff'], ['menuBtn', 'menu'], ['skipBtn', 'skip'], ['timerSettingsBtn', 'gear'], ['feedClose', 'close'], ['boardBtn', 'board'], ['boardClose', 'close']]) $(id).innerHTML = ICONS[ic];
-  $('inviteBtn').innerHTML = ICONS.invite.replace('<svg', '<svg width="18" height="18"') + '<span>Invite</span>';
+  for (const [id, ic] of [['leaveBtn', 'back'], ['menuBtn', 'menu'], ['chatBtn', 'chat'], ['feedClose', 'close'], ['boardBtn', 'board'], ['boardClose', 'close']]) $(id).insertAdjacentHTML('afterbegin', ICONS[ic]);
+  document.querySelector('[data-sheet=react]').innerHTML = ICONS.smile;
   try { world = makeWorld(); }
   catch (e) {
     // No WebGL here (old device, or graphics turned off): keep everything else working.
@@ -75,6 +85,7 @@ async function boot() {
   wireConnection();
   wireRoomUI();
   applyCalm();
+  world.setDim(BloomLook.isDark()); addEventListener('bloom:look', () => world.setDim(BloomLook.isDark()));
   if ('serviceWorker' in navigator && conn.mode === 'live' && !IN_APP) navigator.serviceWorker.register('sw.js').catch(() => {});
   watchForUpdates();
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
@@ -105,8 +116,10 @@ class FlatWorld {
   }
   bloomPulse() { this.el.classList.remove('pulse'); void this.el.offsetWidth; this.el.classList.add('pulse'); }
   fullBloom() { this.el.classList.remove('burst'); void this.el.offsetWidth; this.el.classList.add('burst'); }
+  // keep the flower in the part of the screen the controls leave free
+  setSpace(r) { this.el.style.left = r ? (r.l + r.r) / 2 + 'px' : ''; this.el.style.top = r ? r.t + (r.b - r.t) * 0.42 + 'px' : ''; }
   setGarden() {} setMembers() {} moveMember() {} emote() {} say() {} float() {} burst() {} burstAt() {}
-  walkMe() {} focusOn() {} setShift() {} nearby() { return null; }
+  walkMe() {} focusOn() {} setDim() {} setCovered() {} nearby() { return null; }
 }
 
 function makeWorld() {
@@ -139,14 +152,15 @@ function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' 
 // ---------------------------------------------------------------- welcome
 function showWelcome(invited) {
   $('room').hidden = true;
-  $('welcome').hidden = false;
-  world.setShift(0);
+  $('welcome').hidden = !!conn.user;
+  $('lobby').hidden = true;
+  world.setSpace(null); world.setCovered(false);
   world.setTheme('meadow');
   world.setMembers([], null);
-  world.controls.autoRotate = true;
+  world.controls.autoRotate = !conn.user;
   $('demoNote').hidden = conn.mode !== 'demo';
   if (conn.user) return showLobby(invited);
-  $('signin').hidden = false; $('lobby').hidden = true;
+  $('signin').hidden = false; lobbyOff();
   $('guestName').value = profile.name || '';
   const shownAt = Date.now();
   if (pendingFriend && !invited) conn.peek?.('', pendingFriend).then(w => { if (w?.friend && !$('signin').hidden) $('lede').textContent = `${w.friend} wants to be focus buddies. Pick a name and you’ll be friends right away.`; });
@@ -226,23 +240,18 @@ function setupGoogle(invited) {
 
 function showLobby(invited) {
   if (invited) return enterRoom(invited);
-  $('signin').hidden = true; $('lobby').hidden = false;
-  $('lede').textContent = 'Tiny worlds that grow when you focus together. Every round you finish plants something new.';
-  const lv = myLevel();
-  $('helloLine').innerHTML = `<button class="helloPic" id="helloPic" aria-label="Profile and settings">${picHtml(myPicData(), 34)}</button>${esc(greeting())}, <b>${esc(profile.name || conn.user.name)}</b>.`;
-  $('helloPic').onclick = () => openSettings();
+  $('welcome').hidden = true; $('lobby').hidden = false;
   if (pendingFriend) { const code = pendingFriend; pendingFriend = ''; conn.friendCode(code).then(r => { if (r?.ok) { toast(`You and ${r.name} are friends now 🌱`, 'warm'); confetti(80); loadFriends(); } else if (r?.error) toast(r.error); }); }
-  const st = streak(myStats);
-  $('lobbyLevel').innerHTML = `<span class="lvChip">Level ${lv.level} · ${esc(lv.title)}<em>${lv.into} / ${lv.need} XP</em></span><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span>${st ? `<span class="streakChip">🔥 ${st}-day streak${st >= (myStats.best || 0) && st > 1 ? ' · your best yet' : ''}</span>` : ''}`;
-  $('signOut').onclick = () => { conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); };
-  $('editAvatar1').onclick = () => openAvatar();
-  $('journey1').onclick = () => openJourney();
-  $('settings1').onclick = () => openSettings();
+  $('homeLevel').onclick = () => openJourney();
+  $('myQrBtn').onclick = openMyQR;
+  $('goBtn').onclick = startFocusing;
+  $('newWorldBtn').onclick = () => showNewWorld($('newWorld').hidden);
+  showNewWorld(false);
   let pick = 'meadow', suggested = worldName(pick);
   const suggest = () => { suggested = worldName(pick); $('roomName').placeholder = suggested; };
   const renderWorlds = () => {
     $('worldPick').innerHTML = THEMES.map(t => `<button type="button" class="world w-${t}" data-t="${t}" aria-pressed="${t === pick}"><span>${THEME_INFO[t].label}</span></button>`).join('');
-    $('worldPick').querySelectorAll('button').forEach(b => b.onclick = () => { pick = b.dataset.t; world.setTheme(pick); renderWorlds(); suggest(); });
+    $('worldPick').querySelectorAll('button').forEach(b => b.onclick = () => { pick = b.dataset.t; renderWorlds(); suggest(); });
   };
   renderWorlds(); suggest();
   $('nameDice').onclick = () => { $('roomName').value = ''; suggest(); };
@@ -269,11 +278,13 @@ function showLobby(invited) {
     sound.start();
     enterRoom(m[1].toLowerCase());
   };
-  const canList = lv.level >= PUBLIC_WORLD_LEVEL;
+  const canList = myLevel().level >= PUBLIC_WORLD_LEVEL;
   $('makePublic').disabled = !canList; $('makePublic').checked = false;
   $('publicLabel').textContent = canList ? `List it in community worlds so anyone can join (up to ${PUBLIC_WORLD_LIMIT})` : `Listing worlds for everyone opens at level ${PUBLIC_WORLD_LEVEL}`;
   renderTutorialBox();
   renderQuests();
+  renderHome();
+  showTab('home');
   loadFriends();
   clearInterval(friendsTimer); friendsTimer = setInterval(() => { if (!$('lobby').hidden && !document.hidden) loadFriends(); }, 60000);
   loadWorlds();
@@ -281,6 +292,117 @@ function showLobby(invited) {
   checkUnseen();
   maybeShowNews(); maybeAskInstall();
 }
+
+function lobbyOff() { $('lobby').hidden = true; setCharacter(false); world.setCovered(false); document.body.classList.remove('covered'); }
+function showNewWorld(on) { $('newWorld').hidden = !on; $('newWorldBtn').textContent = on ? 'Close' : 'New world'; $('newWorldBtn').setAttribute('aria-expanded', on); if (!on) return; $('panel').scrollTop = 0; }
+
+// The four tabs. Home sits over your world; the others are full pages on a phone.
+const TABS = [['home', 'Home'], ['worlds', 'Worlds'], ['friends', 'Friends'], ['you', 'You']];
+let tab = 'home';
+function showTab(t) {
+  tab = t; $('lobby').dataset.tab = t;
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" data-tab="${k}"${k === t ? ' aria-current="page"' : ''}>${ICONS[k]}${l}${k === 'friends' && friendsData.requests?.length ? '<i class="dot"></i>' : ''}</button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); $('tabs').querySelector('[aria-current]')?.focus({ preventScroll: true }); });
+  document.querySelectorAll('.page').forEach(p => (p.hidden = p.dataset.page !== t));
+  $('panel').scrollTop = 0;
+  if (t === 'you') renderYou(); else setCharacter(false);
+  fitWorld(true);
+}
+// The world you'd go straight back to: the one you were in last.
+const lastWorld = () => myWorldsList[0];
+let roundLen = 0;
+function renderHome() {
+  if ($('lobby').hidden) return;
+  const w = lastWorld(), lv = myLevel(), st = streak(myStats), lens = LENGTHS[conn.mode] || LENGTHS.live;
+  if (!lens.includes(roundLen)) roundLen = lens.includes(+store.get('fg.len')) ? +store.get('fg.len') : conn.mode === 'demo' ? lens[0] : 25;
+  const name = profile.name || conn.user.name;
+  $('homeTitle').textContent = w ? w.name : `${greeting()}, ${name}`;
+  $('homeSub').textContent = w ? `${greeting()}, ${name}` : 'Your first round plants your first flower';
+  $('homeLevel').innerHTML = `<span class="lvRing" style="--p:${lv.pct}"><b>${lv.level}</b></span>${st ? `🔥 ${st} day${st > 1 ? 's' : ''}` : esc(lv.title)}`;
+  if (!$('goBtn').disabled) $('goBtn').innerHTML = ICONS.play + 'Start focusing';
+  $('lens').innerHTML = lens.map(n => `<button type="button" aria-pressed="${n === roundLen}" data-len="${n}">${n} min</button>`).join('');
+  $('lens').querySelectorAll('button').forEach(b => b.onclick = () => { roundLen = +b.dataset.len; store.set('fg.len', roundLen); renderHome(); $('lens').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); });
+  const today = myStats.days?.[dayKey()] || 0, goal = myStats.goal || 100, bed = flowerBed(today, goal, 25);
+  $('bedBox').innerHTML = `<h2>Today${today >= goal ? ', goal reached' : ''} <small>${Math.round(today)} of ${goal} min</small></h2><div class="bed" role="img" aria-label="${bed.filter(x => x === 1).length} of ${bed.length} flowers open">${bed.map((g, i) => sprout(g, i)).join('')}</div>`;
+  world.setTheme(w?.theme || 'meadow');
+  world.setMembers([{ id: 'home', name, avatar: profile.avatar, online: true, status: 'here', level: lv.level, pos: [-1.5, 2.9] }], 'home');
+  const mine = world.avatars?.get('home'); if (mine) { mine.manual = true; mine.target?.set(-1.5, 2.9); }
+}
+// One spot in the bed: bare soil, a shoot that gets taller, then an open flower.
+const PETALS = ['#ff8fab', '#ffc83d', '#a48be0', '#ff9d7a', '#6db4ea', '#ff8fab'];
+function sprout(g, i) {
+  if (!g) return '<svg viewBox="0 0 60 62" aria-hidden="true"><ellipse cx="30" cy="61" rx="15" ry="6" fill="#a9784d"/></svg>';
+  const top = 46 - g * 26, c = PETALS[i % PETALS.length];
+  return `<svg class="up" viewBox="0 0 60 62" aria-hidden="true"><path d="M30 62V${top}" stroke="#3b9566" stroke-width="4" stroke-linecap="round"/>${g > .4 ? '<path d="M30 50c-12 0-15-7-15-13 9 0 15 5 15 13zM30 44c11 0 14-6 14-12-8 0-14 4-14 12z" fill="#4da374"/>' : ''}${g === 1 ? [0, 72, 144, 216, 288].map(a => `<ellipse cx="30" cy="11" rx="6.5" ry="8.500" fill="${c}" transform="rotate(${a} 30 19)"/>`).join('') + `<circle cx="30" cy="19" r="5" fill="${c === '#ffc83d' ? '#8a5a2b' : '#ffe08a'}"/>` : `<path d="M30 ${top + 2}c-7 0-10-5-10-9 6 0 10 3 10 9zM30 ${top + 2}c7 0 10-5 10-9-6 0-10 3-10 9z" fill="#7cc79b"/>`}</svg>`;
+}
+// One tap from Home to a running round, in the world you were in last.
+async function startFocusing() {
+  const btn = $('goBtn'); if (btn.disabled) return;
+  sound.start(); btn.disabled = true; btn.textContent = 'Opening your world…';
+  try {
+    if (!myWorldsList.length) await loadMyWorlds();
+    const w = lastWorld(), id = w?.id || await conn.create({ name: worldName('meadow'), theme: 'meadow', isPublic: false });
+    await enterRoom(id);
+    if (!state || state.phase !== 'idle') return; // a round is already running there, so you've joined it
+    if (state.hostId !== me) return toast(`${nameOf(state.hostId)} starts the rounds here. Say what you’re working on while you wait.`);
+    // Someone else's timer is left alone; on your own, the length you picked is used.
+    if (state.members.filter(m => m.online).length < 2 && state.settings.focusMin !== roundLen) conn.act({ type: 'settings', settings: { ...state.settings, focusMin: roundLen, ...breaksFor(roundLen) } });
+    conn.act({ type: 'start' }); startLock();
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; renderHome(); }
+}
+
+// ------------------------------------------------------------------ you
+let character = null;
+function setCharacter(on) {
+  character?.dispose(); character = null;
+  if (!on || !$('youCanvas') || document.body.classList.contains('flat')) return;
+  try { character = new AvatarPreview($('youCanvas')); character.set(profile.avatar); $('youCanvas').onclick = () => character?.wave(); } catch (e) { console.warn('preview', e); }
+}
+function renderYou() {
+  const lv = myLevel(), st = streak(myStats), wk = weekData(), max = Math.max(30, ...wk.map(w => w.min)), found = owned(myStats).length;
+  const nextItem = ['pet', 'hat', 'extra'].flatMap(k => COSMETICS[k].filter(c => c.level > lv.level)).sort((a, b) => a.level - b.level)[0];
+  const badge = BADGES.find(b => !(myStats.badges || []).includes(b.id));
+  const L = FOCUS_LEVELS.find(x => x[0] === focusLevel), look = BloomLook.choice();
+  const row = (id, icon, label, value) => `<button type="button" class="opt" data-set="${id}"><i>${icon}</i><span>${label}</span><em>${esc(value)}</em></button>`;
+  $('youBox').innerHTML = `<div class="youTop"><canvas id="youCanvas" aria-label="Your character"></canvas>${st ? `<span class="streakChip">🔥 ${st}-day streak</span>` : ''}</div>
+    <div class="youName"><div><h1>${esc(profile.name || conn.user.name)}</h1><p>Level ${lv.level}, ${esc(lv.title)}. ${lv.need - lv.into} XP to go</p><span class="xpBar"><i style="width:${Math.round(lv.pct * 100)}%"></i></span></div></div>
+    <div class="row"><button type="button" class="btn accent wide" id="editAvatar1">Change character</button><button type="button" class="btn wide" id="journey1">My journey</button></div>
+    <h2>This week <small>${hoursMin(wk.reduce((a, w) => a + w.min, 0))}</small></h2>
+    <div class="week">${wk.map(w => `<div class="${w.today ? 'today' : ''}"><i style="height:${Math.max(4, w.min / max * 100)}%" title="${Math.round(w.min)} min"></i>${esc(w.label)}</div>`).join('')}</div>
+    <h2>Next to unlock</h2>
+    <div class="nextUp">${nextItem ? `<div><b>${esc(nextItem.label)}</b><small>Reach level ${nextItem.level}</small></div>` : ''}${badge ? `<div><b>${esc(badge.label)}</b><small>${esc(badge.text)}</small></div>` : ''}<div><b>${found} of ${LOOT.length} treasures</b><small>Longer rounds find rarer ones</small></div></div>
+    <h2>Look</h2>
+    <div class="lookPick" role="group" aria-label="Look">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match device']].map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}"><i></i>${l}</button>`).join('')}</div>
+    <h2>Settings</h2>
+    <div class="setList">${IN_APP ? row('live', '🌸', 'Lock screen flower', LIVE_STYLES.find(x => x[0] === liveStyle())[1]) : ''}${row('focus', L[1], 'Focus', L[2])}${row('sound', '🎵', 'Sound', sound.on ? SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'On' : 'Off')}${row('profile', '🪪', 'Name and picture', '')}${row('privacy', '🛡️', 'Privacy and safety', '')}${row('account', '🔑', 'Account', conn.user.google ? 'Google' : 'Guest')}</div>`;
+  $('editAvatar1').onclick = () => openAvatar();
+  $('journey1').onclick = () => openJourney();
+  $('youBox').querySelectorAll('[data-look]').forEach(b => b.onclick = () => { BloomLook.set(b.dataset.look); $('youBox').querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+  $('youBox').querySelectorAll('[data-set]').forEach(b => b.onclick = () => b.dataset.set === 'live' ? openLiveStyle() : openSettings(b.dataset.set));
+  setCharacter(true);
+}
+const liveStyle = () => LIVE_STYLES.some(x => x[0] === store.get('fg.live')) ? store.get('fg.live') : LIVE_STYLES[0][0];
+function openLiveStyle() {
+  dialog(`<h2>On your lock screen</h2><p>Pick what grows on your lock screen and in the Dynamic Island while you focus.</p>
+    <div class="levels">${LIVE_STYLES.map(([k, l, d, i]) => `<button type="button" class="lvCard" data-l="${k}" aria-pressed="${k === liveStyle()}"><span class="lvIcon">${i}</span><b>${l}</b><small>${d}</small></button>`).join('')}</div>
+    <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => b.querySelectorAll('[data-l]').forEach(x => x.onclick = () => { store.set('fg.live', x.dataset.l); live.style = x.dataset.l; b.querySelectorAll('[data-l]').forEach(y => y.setAttribute('aria-pressed', y === x)); if (tab === 'you' && !$('lobby').hidden) renderYou(); }));
+}
+
+// Tell the world which part of the screen the controls leave free.
+function fitWorld(snap = false) {
+  const view = { w: innerWidth, h: innerHeight }, box = el => el && !el.hidden && el.getClientRects().length ? el.getBoundingClientRect() : null;
+  if (!$('lobby').hidden) {
+    const p = box($('panel')), covered = tab !== 'home' && (view.h > view.w || !p || p.width > view.w * 0.7);
+    document.body.classList.toggle('covered', tab !== 'home'); world.setCovered(covered);
+    if (!covered) world.setSpace(spaceBeside(view, [p], view.w > view.h ? 0 : (box(document.querySelector('.hello > div'))?.bottom || 0)), snap);
+  } else if (!$('room').hidden) {
+    const faded = $('room').classList.contains('faded');
+    world.setSpace(spaceBeside(view, faded && view.w > view.h ? [] : [box($('timerCard')), box($('sheet')), box($('feed'))], faded ? 16 : 66), snap);
+  }
+}
+addEventListener('resize', () => fitWorld(true));
+if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => fitWorld()); for (const id of ['panel', 'timerCard', 'sheet', 'feed']) ro.observe($(id)); }
 
 // ------------------------------------------------------------------ room
 async function enterRoom(id) {
@@ -292,12 +414,13 @@ async function enterRoom(id) {
     if (myTag) conn.act({ type: 'tag', tag: myTag });
     if (arcadeOn) conn.act({ type: 'arcade', on: true });
     renderModes();
-    $('welcome').hidden = true; $('room').hidden = false;
-    world.setShift(innerHeight > 560 ? 0.17 : 0.1);
+    $('welcome').hidden = true; lobbyOff(); $('room').hidden = false;
+    $('roundDone').hidden = true; $('timerCard').classList.remove('isDone');
+    setBar('slim'); closeSheet(); $('feed').hidden = true;
     $('feedList').innerHTML = '';
     if (conn.mode === 'live') history.replaceState(null, '', `${location.pathname}?room=${id}`);
-    world.controls.autoRotate = true;
-    setTimeout(() => world.focusOn(me), 1200);
+    world.controls.autoRotate = false;
+    world.focusOn(me); fitWorld(true);
     if (store.get('fg.sound') !== 'off') { sound.setOn(true); updateSoundBtn(); syncPocket(); }
     addFeed({ kind: 'system', text: conn.mode === 'demo' ? 'Preview garden: Juniper, Milo and Saffron are pretend friends, and rounds count 10x toward levels.' : 'Tip: share the invite link so friends can join you.' });
     renderLevel();
@@ -311,7 +434,7 @@ async function enterRoom(id) {
 
 function wireConnection() {
   conn.on('state', s => applyState(s));
-  conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); if (!$('lobby').hidden) renderQuests(); });
+  conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); if (!$('lobby').hidden) { renderQuests(); renderHome(); } });
   conn.on('progress', p => onProgress(p));
   conn.on('friends', f => { friendsData = f; renderFriends(); });
   conn.on('friendRequest', f => f.added ? (toast(`${f.name} scanned your code. You’re friends now 🌱`, 'warm'), loadFriends()) : toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
@@ -335,8 +458,9 @@ function applyState(s) {
   $('roomTitle').textContent = s.name;
   $('roomWorld').textContent = `${THEME_INFO[s.theme].label} · ${dur(s.garden.totalMin)} grown`;
   const online = s.members.filter(m => m.online);
-  $('faces').innerHTML = online.slice(0, 5).map(m => `<button class="face hasPic" data-id="${esc(m.id)}" data-status="${esc(m.status)}" title="${esc(m.name)}">${picHtml(m, 30)}</button>`).join('') + (online.length > 5 ? `<span class="face more">+${online.length - 5}</span>` : '');
-  $('faces').querySelectorAll('[data-id]').forEach(b => b.onclick = () => openMember(b.dataset.id));
+  $('faces').innerHTML = online.length > 1 ? online.slice(0, 3).map(m => `<span class="face hasPic" data-status="${esc(m.status)}">${picHtml(m, 34)}</span>`).join('') : '';
+  $('peopleText').textContent = online.length > 1 ? `${online.length} here` : 'Invite';
+  $('peopleBtn').setAttribute('aria-label', online.length > 1 ? `${online.length} people here` : 'Invite friends');
   $('boardBtn').hidden = !(s.official || s.isPublic);
   if (!$('boardPanel').hidden) renderBoard();
   if (s.phase !== lastPhase) {
@@ -350,7 +474,9 @@ function applyState(s) {
       // everyone's intention floats up as the round begins
       for (const m of (prev?.members || s.members)) if (m.intent && m.online) world.say(m.id, m.intent, 'thought', 7000);
     } else releaseWake();
+    if (s.phase === 'focus') endDone();
     lastPhase = s.phase;
+    wakeBar();
   }
   const mine = s.members.find(m => m.id === me);
   renderAim(mine);
@@ -366,7 +492,7 @@ function timeLeft() {
   if (state.pausedLeft) return { left: state.pausedLeft, len };
   return { left: Math.max(0, state.endsAt - conn.serverNow()), len };
 }
-const live = new LiveRound();
+const live = new LiveRound(); live.style = liveStyle();
 const dur = min => min < 60 ? `${Math.round(min)} min` : `${Math.round(min / 6) / 10}h`;
 const fmt = ms => { const s = Math.ceil(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -374,12 +500,13 @@ function renderTimer() {
   if (!state) return;
   const { left, len } = timeLeft();
   const ph = state.phase, paused = !!state.pausedLeft;
-  $('timerCard').dataset.phase = ph;
+  $('timerCard').dataset.phase = $('room').dataset.phase = ph;
   $('clock').textContent = fmt(left);
   const progress = ph === 'idle' ? 0 : 1 - left / len;
   $('roundBar').style.width = (progress * 100).toFixed(1) + '%';
   world.setPhase(ph, ph === 'focus' ? progress : 0);
-  $('phaseChip').textContent = ph === 'focus' ? (paused ? 'Paused' : state.members.filter(m => m.online).length > 1 ? 'Focusing together' : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') + (paused ? ', paused' : '') : 'Ready';
+  const withMe = state.members.filter(m => m.online).length - 1;
+  $('phaseChip').textContent = paused ? 'Paused' : ph === 'focus' ? (withMe > 0 ? `Focusing with ${withMe}` : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') : `${state.settings.shortMin} min break after`;
   const endsAt = ph !== 'idle' && !paused ? new Date(Date.now() + left).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase() + 'm') : '';
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} / ${state.settings.shortMin} min` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
@@ -389,27 +516,29 @@ function renderTimer() {
   const host = state.members.find(m => m.id === state.hostId);
   $('hostChip').textContent = official ? 'Community' : isHost ? '👑 Host' : host ? `👑 ${host.name}` : '';
   $('hostChip').title = official ? 'Community world: it runs its own timer' : isHost ? 'You’re the host' : host ? `${host.name} is the host` : '';
-  const btn = $('mainBtn');
-  btn.className = 'btn big ' + (ph === 'break' ? 'break' : 'primary');
-  btn.disabled = false;
-  if (official) { btn.textContent = ph === 'break' ? 'Break time' : 'Focusing together'; btn.disabled = true; }
-  else if (isHost) btn.textContent = ph === 'idle' ? 'Start focus' : paused ? 'Resume' : 'Pause';
-  else if (ph === 'idle') { btn.textContent = `Waiting for ${host?.name || 'the host'}`; btn.disabled = true; }
-  else if (paused) { btn.textContent = `Paused by ${state.pausedBy || 'the host'}`; btn.disabled = true; }
-  else btn.textContent = 'Ask to pause';
+  const act = mainAction({ phase: ph, paused, isHost, official, hostName: host?.name || 'The host', pausedBy: state.pausedBy });
+  const btn = $('mainBtn'), key = act.icon + act.label;
+  if (btn.dataset.key !== key) {
+    btn.dataset.key = key; btn.disabled = !act.on; btn.setAttribute('aria-label', act.label);
+    btn.className = `round main${act.text ? ' words' : ''}${act.icon === 'play' ? ' solid' : ''}`;
+    btn.innerHTML = (ICONS[act.icon] || '') + (act.text ? act.label : '');
+  }
+  if (!act.on && !official) $('hint').textContent = act.label;
   $('skipBtn').hidden = ph === 'idle' || !isHost;
+  $('skipBtn').textContent = ph === 'break' ? 'End the break' : 'Skip to break';
   $('timerSettingsBtn').hidden = !isHost;
+  $('timerSettingsBtn').innerHTML = `<i>⏱️</i><span>Round length</span><em>${state.settings.focusMin} min, then ${state.settings.shortMin}</em>`;
   // make a pause impossible to miss
   $('pausedBanner').hidden = !paused;
-  if (paused) $('pausedBanner').textContent = `Paused by ${state.pausedBy || 'the host'} for everyone`;
+  if (paused) $('pausedBanner').textContent = withMe > 0 ? `Paused by ${state.pausedBy || 'the host'} for everyone` : 'Paused. Your flower waits for you.';
   document.body.classList.toggle('isPaused', paused);
   $('clock').classList.toggle('final', ph === 'focus' && !paused && left < 10500 && left > 0);
   gamify(ph, paused, left, len, progress);
   updateLock(ph, paused, left, len);
   live.update(state, { left, len });
-  $('breatheBtn').hidden = ph !== 'break';
   $('fsBtn').hidden = ph !== 'focus';
   renderFocusScreen();
+  maybeFade();
   tickArcade();
   document.title = ph === 'idle' ? APP : `${fmt(left)} · ${ph === 'focus' ? 'Focus' : 'Break'}`;
   // gentle nearby interaction during breaks
@@ -459,27 +588,35 @@ function milestone(text) {
   m.classList.remove('show'); void m.offsetWidth; m.classList.add('show');
   clearTimeout(m._t); m._t = setTimeout(() => (m.hidden = true), 2600);
 }
+// The round is over: say what grew, in place of the timer, so the open flower stays in view.
+let doneTimer = 0;
+function endDone() { clearTimeout(doneTimer); $('roundDone').hidden = true; $('timerCard').classList.remove('isDone'); }
+function showDone(html, ms) {
+  const el = $('roundDone');
+  closeSheet(); $('feed').hidden = true; setBar('slim'); wakeBar();
+  el.innerHTML = html; el.hidden = false; $('timerCard').classList.add('isDone');
+  el.querySelector('#rdRest').onclick = endDone;
+  clearTimeout(doneTimer); doneTimer = setTimeout(endDone, ms);
+  return el;
+}
 function roundSummary(fx) {
   const mins = state?.settings.focusMin || 25;
   const together = (state?.members.filter(m => m.online).length || 1) > 1;
   const xp = xpFor(mins, together ? 2 : 1);
-  const el = $('roundDone');
+  const wilted = Date.now() - wiltedAt < 4000;
   // let the flower burst open first, then show what you earned
-  if (Date.now() - wiltedAt < 4000) {
-    setTimeout(() => {
-      el.innerHTML = `<div class="rdCard wilt"><div class="rdMark wilt"><span></span></div><p class="rdKicker">Strict mode</p><h2>Your sprout wilted</h2><p>You were away for ${wiltedSecs}s this round, so it didn’t count for you. The garden still grew for everyone else. Stay with the next one.</p></div>`;
-      el.hidden = false; el.classList.remove('out');
-      setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 4600);
-    }, 1500);
-    return;
-  }
   setTimeout(() => {
-    el.innerHTML = `<div class="rdCard"><div class="rdMark"><span></span></div><p class="rdKicker">Full bloom</p><h2>Round complete</h2><div class="rdXp">+<span id="rdNum">0</span> XP</div><p>A new sprout joined your garden${together ? ', with the together bonus' : ''}.</p></div>`;
-    el.hidden = false; el.classList.remove('out');
+    if (state?.phase !== 'break') return;
+    if (wilted) return showDone(`<h2>Your sprout wilted</h2><p>You were away for ${wiltedSecs}s this round, so it didn’t count for you. The garden still grew for everyone else.</p><div class="rdBtns"><button type="button" class="go" id="rdRest">Take a break</button></div>`, 20000);
+    const kind = state.garden.plants.at(-1)?.kind, host = state.hostId === me && !state.official;
+    const el = showDone(`<h2>Round done</h2><span class="rdXp">+<span id="rdNum">0</span> XP${together ? ' together' : ''}</span><p>${mins} minute${mins === 1 ? '' : 's'}, and a new ${kind ? esc(kind) : 'sprout'} in your garden</p>
+      <div class="feel"><span>How was it?</span><button type="button" data-f="great" aria-label="Great">😄</button><button type="button" data-f="okay" aria-label="Okay">🙂</button><button type="button" data-f="meh" aria-label="Meh">😕</button></div>
+      <div class="rdBtns"><button type="button" class="go" id="rdRest">Take a break</button>${host ? '<button type="button" class="btn" id="rdAgain">Go again</button>' : ''}</div>`, 25000);
+    el.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { conn.reflect(b.dataset.f); el.querySelector('.feel').innerHTML = `<span>${b.dataset.f === 'meh' ? 'Thanks for being honest. A short walk can help.' : 'Lovely. Noted.'}</span>`; });
+    el.querySelector('#rdAgain')?.addEventListener('click', () => { endDone(); conn.act({ type: 'skip' }); if (state?.phase === 'idle') conn.act({ type: 'start' }); });
     confetti(70);
     let n = 0; const step = Math.max(1, Math.round(xp / 30));
-    const iv = setInterval(() => { n = Math.min(xp, n + step); const x = $('rdNum'); if (x) x.textContent = n; if (n >= xp) clearInterval(iv); }, 35);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; }, 500); }, 3600);
+    const iv = setInterval(() => { n = Math.min(xp, n + step); const x = $('rdNum'); if (x) x.textContent = n; if (n >= xp || !x) clearInterval(iv); }, 35);
   }, 1500);
 }
 function updateLock(ph, paused, left, len) {
@@ -514,11 +651,9 @@ function confetti(n = 120) {
 
 function renderLevel() {
   const lv = myLevel();
-  $('levelBtn').innerHTML = `<span class="lvRing" style="--p:${lv.pct}"><b>${lv.level}</b></span>`;
-  $('levelBtn').title = `Level ${lv.level} · ${lv.title}`;
   const today = myStats.days?.[dayKey()] || 0, goal = myStats.goal || 100;
   $('goalFill').style.width = Math.min(100, (today / goal) * 100) + '%';
-  $('goalText').textContent = `${Math.round(today)} / ${goal} min today`;
+  $('goalText').textContent = `Level ${lv.level}. ${Math.round(today)} of ${goal} min today`;
 }
 
 async function requestWake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
@@ -556,7 +691,7 @@ function handleFx(fx) {
   switch (fx.kind) {
     case 'system':
       addFeed(fx);
-      if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); if (document.hidden || !$('focusScreen').hidden) bloomMissed = true; sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); setTimeout(askReflection, 3600); coachEvent('done'); }
+      if (fx.chime === 'done') { lastRoundDoneAt = Date.now(); if (document.hidden || !$('focusScreen').hidden) bloomMissed = true; sound.done(); for (const m of state?.members || []) if (m.online) world.float(m.id, '🌸'); notify('Round done', fx.text); if (state?.members.find(m => m.id === me)?.status !== 'away') roundSummary(fx); coachEvent('done'); }
       if (fx.chime === 'start') { sound.start_(); if (document.hidden) notify(APP, fx.text); }
       break;
     case 'react': if (isMuted(fx.from)) break; world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
@@ -652,8 +787,10 @@ function showUnlocks(items, { title, sub, level, badges = [] }) {
 let lastRoundDoneAt = 0;
 function onProgress(p) {
   // let the round's full bloom and summary play first
-  const wait = lastRoundDoneAt + 5800 - Date.now();
-  if (wait > 0) return setTimeout(() => onProgress(p), wait);
+  // Treasure and level-ups come after that card is closed, never on top of it.
+  // This news can get here a moment before the round is marked done, so it always waits a little first.
+  if (!p.held) { p.held = true; return setTimeout(() => onProgress(p), 2600); }
+  if (Date.now() - lastRoundDoneAt < 2500 || !$('roundDone').hidden) return setTimeout(() => onProgress(p), 600);
   if (p.drop && !p.dropShown) { p.dropShown = true; return showDrop(p.drop, () => onProgress(p)); }
   renderLevel();
   if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
@@ -683,17 +820,6 @@ function checkUnseen() {
     showUnlocks(items, { title: 'New in your wardrobe', sub: 'You’ve unlocked these with your milestones and levels:' });
     markSeen(items);
   }, 900);
-}
-
-function askReflection() {
-  setTimeout(() => {
-    document.querySelectorAll('.toast.reflect').forEach(x => x.remove());
-    const t = document.createElement('div'); t.className = 'toast reflect';
-    t.innerHTML = '<span>How did that round feel?</span><div class="row"><button class="btn small" data-f="great">Great</button><button class="btn small" data-f="okay">Okay</button><button class="btn small" data-f="meh">Meh</button></div>';
-    t.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { conn.reflect(b.dataset.f); t.remove(); if (b.dataset.f === 'meh') toast('Thanks for being honest. A short walk can help.'); });
-    $('toasts').appendChild(t);
-    setTimeout(() => t.remove(), 12000);
-  }, 1600);
 }
 
 function addFeed(fx) {
@@ -727,7 +853,7 @@ setTimeout(hideWalkHint, 12000);
 function wireRoomUI() {
   document.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => { sound.start(); openSheet(b.dataset.sheet); });
   $('aimLine').onclick = () => openSheet('aim');
-  document.addEventListener('pointerdown', e => { if (sheetOpen && !e.target.closest('.dock') && !e.target.closest('#aimLine') && !e.target.closest('dialog')) closeSheet(); });
+  document.addEventListener('pointerdown', e => { if (sheetOpen && !e.target.closest('#sheet') && !e.target.closest('[data-sheet]') && !e.target.closest('#aimLine') && !e.target.closest('dialog')) closeSheet(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
   $('nearPill').onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a || !nearId) return; if (a === 'highfive') conn.act({ type: 'highfive', to: nearId }); else conn.act({ type: 'emote', emote: 'hug' }); };
   $('mainBtn').onclick = () => {
@@ -743,10 +869,10 @@ function wireRoomUI() {
   };
   $('skipBtn').onclick = () => confirmDlg('Skip ahead?', state.phase === 'focus' ? 'Skipping moves everyone to a break, and this round won’t grow the garden.' : 'This ends the break for everyone.', 'Skip', () => conn.act({ type: 'skip' }));
   $('timerSettingsBtn').onclick = openTimerSettings;
-  $('inviteBtn').onclick = invite;
+  $('peopleBtn').onclick = () => state && (state.members.filter(m => m.online).length > 1 ? openPeople() : invite());
+  wireBar();
   $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; live.update(null, {}); $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
   $('soundBtn').onclick = openSound;
-  $('levelBtn').onclick = openJourney;
   $('goalChip').onclick = openJourney;
   $('tagChip').onclick = openTags;
   $('strictChip').onclick = openStrict;
@@ -757,12 +883,11 @@ function wireRoomUI() {
   $('fsBtn').onclick = e => { e.stopPropagation(); setTimeout(enterFocusScreen, 0); };
   $('fsYes').onclick = () => { checkAt = 0; lastActive = Date.now(); $('fsCheck').hidden = true; exitFocusScreen(); toast('Nice. Keep going.', 'warm'); };
   $('brClose').onclick = () => { $('breathe').hidden = true; clearTimeout(breatheTimer); };
-  renderModes();
+  renderModes(); updateSoundBtn();
   $('menuBtn').onclick = openMenu;
-  $('roomTitle').parentElement.onclick = () => (state?.hostId === me && !state.official ? openRename() : openMenu());
-  $('roomTitle').parentElement.style.cursor = 'pointer';
-  $('chatBtn').onclick = () => { closeSheet(); $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; if (!$('feed').hidden) setTimeout(() => $('chatInput').focus(), 50); };
-  $('feedClose').onclick = () => ($('feed').hidden = true);
+  $('roomInfo').onclick = () => (state?.hostId === me && !state.official ? openRename() : openMenu());
+  $('chatBtn').onclick = () => { closeSheet(); $('boardPanel').hidden = true; $('feed').hidden = !$('feed').hidden; unread = 0; $('chatBadge').hidden = true; $('chatBtn').setAttribute('aria-expanded', !$('feed').hidden); setBar('slim'); if (!$('feed').hidden) { $('feedList').scrollTop = 1e6; if (!coarse) setTimeout(() => $('chatInput').focus(), 50); } };
+  $('feedClose').onclick = () => { $('feed').hidden = true; $('chatBtn').setAttribute('aria-expanded', false); };
   $('boardBtn').onclick = () => { $('boardPanel').hidden = !$('boardPanel').hidden; $('feed').hidden = true; renderBoard(); };
   $('boardClose').onclick = () => ($('boardPanel').hidden = true);
   $('postForm').onsubmit = e => { e.preventDefault(); const v = $('postInput').value.trim(); if (v) conn.act({ type: 'post', text: v }); $('postInput').value = ''; };
@@ -771,17 +896,59 @@ function wireRoomUI() {
   $('chatForm').onsubmit = e => { e.preventDefault(); const v = $('chatInput').value.trim(); if (v) conn.act({ type: 'chat', text: v }); $('chatInput').value = ''; };
 }
 
+// ------------------------------------------------ the timer bar
+// Slim most of the time. It opens with a tap or a swipe up, and after a few quiet
+// seconds of focus only the time is left, so your garden has the whole screen.
+let quietSince = Date.now();
+const FADE_AFTER = +(store.get('fg.fadeMs') || 7000);
+function setBar(mode) {
+  $('room').dataset.mode = mode;
+  $('grabBtn').setAttribute('aria-expanded', mode === 'open'); $('grabBtn').setAttribute('aria-label', mode === 'open' ? 'Fewer timer options' : 'More timer options');
+  if (mode === 'open') { closeSheet(); $('feed').hidden = true; }
+  wakeBar();
+}
+function wakeBar() { quietSince = Date.now(); if ($('room').classList.contains('faded')) { $('room').classList.remove('faded'); fitWorld(); } }
+function maybeFade() {
+  if ($('room').classList.contains('faded')) return;
+  if (state.phase !== 'focus' || state.pausedLeft || store.get('fg.fade') === 'off' || $('room').dataset.mode === 'open' || sheetOpen || !$('feed').hidden || !$('boardPanel').hidden || dlg.open || coach || !$('roundDone').hidden || $('bottom').contains(document.activeElement) && document.activeElement.matches(':focus-visible')) { quietSince = Date.now(); return; }
+  if (Date.now() - quietSince > FADE_AFTER) { $('room').classList.add('faded'); fitWorld(); }
+}
+function wireBar() {
+  let from = null, swiped = false;
+  for (const id of ['grabBtn', 'clockBtn']) {
+    $(id).addEventListener('pointerdown', e => { from = e.clientY; swiped = false; });
+    $(id).onclick = () => { if (!swiped) setBar($('room').dataset.mode === 'open' ? 'slim' : 'open'); swiped = false; };
+  }
+  addEventListener('pointerup', e => { if (from != null && Math.abs(e.clientY - from) > 22) { swiped = true; setBar(e.clientY < from ? 'open' : 'slim'); setTimeout(() => (swiped = false), 60); } from = null; });
+  addEventListener('pointercancel', () => (from = null));
+  // The first touch brings the controls back and does nothing else, so nobody walks off by accident.
+  let woke = false;
+  addEventListener('pointerdown', e => { if ($('room').classList.contains('faded')) { woke = true; e.stopPropagation(); wakeBar(); } else quietSince = Date.now(); }, true);
+  addEventListener('click', e => { if (woke) { woke = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  addEventListener('keydown', wakeBar, true);
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && Math.abs(e.movementX) + Math.abs(e.movementY) > 2) wakeBar(); });
+}
+function openPeople() {
+  const st = m => m.intent && !isMuted(m.id) ? m.intent : ({ focusing: 'Focusing', break: 'On a break', here: 'Hanging out', away: 'Stepped away' }[m.status] || 'Here');
+  dialog(`<h2>${esc(state.name)}</h2><div class="stack">${state.members.filter(m => m.online).map(m => `<button type="button" class="mRow friend" data-id="${esc(m.id)}">${picHtml(m, 40)}<span class="mTx"><b>${esc(m.name)}${m.id === me ? ' (you)' : ''}${m.id === state.hostId && !state.official ? ' 👑' : ''}</b><small>${esc(st(m))}</small></span><span class="mGo">›</span></button>`).join('')}</div>
+    <div class="dlgFoot"><button class="btn">Close</button><button type="button" class="btn primary" id="pplInvite">Invite friends</button></div>`, b => {
+    b.querySelectorAll('[data-id]').forEach(x => x.onclick = () => openMember(x.dataset.id));
+    b.querySelector('#pplInvite').onclick = () => invite();
+  });
+}
+
 // ------------------------------------------------ react, emote, thought, aim
 let sheetOpen = '', reactGroup = 0;
 const recentReacts = () => jget('fg.recent').filter(e => REACT_GROUPS.some(g => g[1].includes(e))).slice(0, 8);
 function openSheet(kind) {
   if (sheetOpen === kind) return closeSheet();
-  sheetOpen = kind; $('feed').hidden = true;
+  sheetOpen = kind; $('feed').hidden = true; setBarSlim();
   renderSheet();
   $('sheet').hidden = false;
   document.querySelectorAll('[data-sheet]').forEach(b => b.setAttribute('aria-expanded', b.dataset.sheet === kind));
   if (kind === 'thought' || kind === 'aim') setTimeout(() => $('sheet').querySelector('input')?.focus({ preventScroll: true }), 60);
 }
+const setBarSlim = () => { $('room').dataset.mode = 'slim'; $('grabBtn').setAttribute('aria-expanded', false); wakeBar(); };
 function closeSheet() { sheetOpen = ''; $('sheet').hidden = true; document.querySelectorAll('[data-sheet]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
 function sendReact(e, btn) {
   conn.act({ type: 'react', emoji: e });
@@ -791,24 +958,23 @@ function sendReact(e, btn) {
 function renderSheet() {
   const el = $('sheet'), kind = sheetOpen; if (!kind) return;
   el.dataset.k = kind;
-  const head = (icon, title, sub) => `<div class="shHead"><span class="shIcon">${icon}</span><div><b>${title}</b><small>${sub}</small></div><button type="button" class="icon" id="shClose" aria-label="Close">${ICONS.close}</button></div>`;
+  const pickKind = () => `<div class="kinds">${[['react', 'Reactions'], ['emote', 'Moves'], ['thought', 'Thought']].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>`;
+  const title = t => `<div class="shHead"><b>${t}</b><button type="button" class="icon" id="shClose" aria-label="Close">${ICONS.close}</button></div>`;
   if (kind === 'react') {
     const rec = recentReacts();
     const groups = rec.length ? [['Recent', rec], ...REACT_GROUPS] : REACT_GROUPS;
     reactGroup = Math.min(reactGroup, groups.length - 1);
-    el.innerHTML = head('😊', 'Reactions', 'Pop up over your head for everyone. Tap as many as you like.')
-      + `<div class="shTabs">${groups.map(([n], i) => `<button type="button" data-g="${i}" aria-selected="${i === reactGroup}">${n}</button>`).join('')}</div>
-      <div class="reactGrid">${groups[reactGroup][1].map(e => `<button type="button" data-x="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div>`;
+    el.innerHTML = pickKind() + `<div class="reactGrid">${groups[reactGroup][1].map(e => `<button type="button" data-x="${e}" aria-label="Send ${e}">${e}</button>`).join('')}</div><div class="kinds">${groups.map(([n], i) => `<button type="button" data-g="${i}" aria-pressed="${i === reactGroup}">${n}</button>`).join('')}</div>`;
     el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { reactGroup = +b.dataset.g; renderSheet(); });
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => sendReact(b.dataset.x, b));
   } else if (kind === 'emote') {
     const near = nearId && state?.members.find(m => m.id === nearId);
-    el.innerHTML = head('💃', 'Emotes', 'Your character acts it out in the garden.')
+    el.innerHTML = pickKind()
       + `<div class="emoteGrid">${near ? `<button type="button" class="emoteTile hf" data-hf="1"><span>🙌</span><b>High five</b><small>${esc(near.name)} is next to you</small></button>` : ''}${EMOTES.map(([k, l, i, d]) => `<button type="button" class="emoteTile" data-e="${k}"><span>${i}</span><b>${l}</b><small>${d}</small></button>`).join('')}</div>`;
     el.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { conn.act({ type: 'emote', emote: b.dataset.e }); closeSheet(); });
     el.querySelector('[data-hf]')?.addEventListener('click', () => { conn.act({ type: 'highfive', to: nearId }); closeSheet(); });
   } else if (kind === 'thought') {
-    el.innerHTML = head('💭', 'Thought bubble', 'Floats over your head for a few seconds. Good for a quick check-in.')
+    el.innerHTML = pickKind()
       + `<form class="thoughtForm" id="thForm"><input id="thIn" maxlength="80" placeholder="What’s on your mind?" autocomplete="off" enterkeyhint="send"><button class="btn primary">Float it</button></form>
       <div class="chips">${THOUGHT_IDEAS.map(t => `<button type="button" class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
     const go = v => { v = v.trim(); if (!v) return; conn.act({ type: 'thought', text: v }); closeSheet(); };
@@ -817,18 +983,19 @@ function renderSheet() {
   } else if (kind === 'aim') {
     const mine = state?.members.find(m => m.id === me);
     const others = (state?.members || []).filter(m => m.id !== me && m.online && m.intent && !isMuted(m.id));
-    el.innerHTML = head('🎯', 'Your aim for this round', 'One clear goal. It floats up when the round starts.')
+    el.innerHTML = title('What are you working on?')
       + `<form class="thoughtForm" id="aimForm"><input id="aimIn" maxlength="60" value="${esc(mine?.intent || '')}" placeholder="Finish the intro section" autocomplete="off" enterkeyhint="done"><button class="btn primary">Set</button></form>
       <div class="tagStrip">${TAGS.map(t => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${t.id === myTag}">${t.icon} ${esc(t.label)}</button>`).join('')}</div>
       ${others.length ? `<div class="aims"><small>What everyone’s working on</small>${others.slice(0, 6).map(m => `<div class="aimRow"><span class="face" style="background:${esc(m.avatar.color)}">${esc((m.name[0] || '?').toUpperCase())}</span><b>${esc(m.name)}</b><span>${esc(m.intent)}</span></div>`).join('')}</div>` : ''}`;
     el.querySelector('#aimForm').onsubmit = e => { e.preventDefault(); conn.act({ type: 'intent', text: el.querySelector('#aimIn').value }); closeSheet(); toast(el.querySelector('#aimIn').value.trim() ? 'Aim set. It floats up when the round starts.' : 'Aim cleared.'); };
     el.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => { setTag(b.dataset.tag === myTag ? '' : b.dataset.tag); el.querySelectorAll('[data-tag]').forEach(x => x.setAttribute('aria-pressed', x.dataset.tag === myTag)); });
   }
-  el.querySelector('#shClose').onclick = closeSheet;
+  el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { sheetOpen = b.dataset.kind; renderSheet(); });
+  if (el.querySelector('#shClose')) el.querySelector('#shClose').onclick = closeSheet;
 }
 function renderAim(mine) {
   const t = TAGS.find(x => x.id === myTag);
-  $('aimLine').innerHTML = mine?.intent ? `<span class="aIcon">🎯</span><span class="aText">${esc(mine.intent)}</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}` : `<span class="aIcon">🎯</span><span class="aText muted">Set your aim for this round</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}`;
+  $('aimLine').innerHTML = mine?.intent ? `<span class="aIcon">🎯</span><span class="aText">${esc(mine.intent)}</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}` : `<span class="aIcon">🎯</span><span class="aText muted">What are you working on?</span>${t ? `<span class="aTag">${t.icon} ${esc(t.label)}</span>` : ''}`;
 }
 
 async function invite() {
@@ -874,7 +1041,7 @@ function syncArcade() {
   const a = state.arcade || {}, g = a.game, brk = state.phase === 'break';
   $('arcadeRow').hidden = !brk;
   const n = (a.players || []).length, inIt = (a.players || []).includes(me);
-  $('arcadeBtn').innerHTML = inIt ? '🎮 You’re in' : '🎮 Play break games';
+  $('arcadeBtn').innerHTML = inIt ? '🎮 You’re in' : '🎮 Break games';
   $('arcadeBtn').classList.toggle('on', inIt);
   $('arcadeInfo').textContent = g && !g.results ? `${GAMES[g.kind].label}${g.players.includes(me) ? '' : ` · ${g.players.map(id => g.names[id]).slice(0, 2).join(' and ')} playing`}` : n ? `${n} in${inIt ? ' · next game in a moment' : ''}` : 'Short games with everyone here';
   const mine = g && g.players.includes(me) && inIt;
@@ -961,7 +1128,7 @@ function openSettings(tab = 'profile') {
   const u = conn.user;
   let pic = { ...(u.pic || { kind: 'char' }) }, name = profile.name || u.name, about = u.about || '';
   const priv = { friendReq: 'everyone', showOnline: true, ...(u.privacy || {}) };
-  const tabs = [['profile', 'Profile'], ['focus', 'Focus'], ['sound', 'Sound'], ['privacy', 'Privacy'], ['account', 'Account']];
+  const tabs = [['profile', 'Profile'], ['look', 'Look'], ['focus', 'Focus'], ['sound', 'Sound'], ['privacy', 'Privacy'], ['account', 'Account']];
   const lv = myLevel();
   const toggle = (id, on, label) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
   const body = () => {
@@ -975,11 +1142,14 @@ function openSettings(tab = 'profile') {
       <label class="field">Name<input id="stName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
       <label class="field"><span>About you <span class="fieldHint">optional, everyone in your worlds sees it</span></span><input id="stAbout" maxlength="60" value="${esc(about)}" placeholder="Studying for finals, one bloom at a time"></label>
       <div class="row wrap"><button type="button" class="btn" id="stAvatar">Dress up my character</button><button type="button" class="btn" id="stQr">▦ My friend code</button></div>`;
+    if (tab === 'look') return `<div class="field">Colours<div class="lookPick">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match device']].map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === BloomLook.choice()}"><i></i>${l}</button>`).join('')}</div></div>
+      ${toggle('stFade', store.get('fg.fade') !== 'off', 'Hide the controls after a few quiet seconds of focus')}
+      ${toggle('stCalm', store.get('fg.calm') === 'on', 'Calmer visuals (fewer effects, easier on older phones)')}
+      ${IN_APP ? '<button type="button" class="btn" id="stLive">Lock screen flower</button>' : ''}`;
     if (tab === 'focus') return `<div class="field">Focus level<div class="chips">${FOCUS_LEVELS.map(([k, i, l]) => `<button type="button" class="chip" data-lv="${k}" aria-pressed="${k === focusLevel}">${i} ${l}</button>`).join('')}</div></div>
       <p class="fine">${esc(FOCUS_LEVELS.find(x => x[0] === focusLevel)[3])}</p>
       <div class="field">Usual focus tag<div class="chips">${TAGS.map(t => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${t.id === myTag}">${t.icon} ${esc(t.label)}</button>`).join('')}</div></div>
-      <div class="field">Daily goal<div class="chips">${[50, 100, 150, 200].map(g => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === (myStats.goal || 100)}">${g} min</button>`).join('')}</div></div>
-      ${toggle('stCalm', store.get('fg.calm') === 'on', 'Calmer visuals (fewer effects, easier on older phones)')}`;
+      <div class="field">Daily goal<div class="chips">${[50, 100, 150, 200].map(g => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === (myStats.goal || 100)}">${g} min</button>`).join('')}</div></div>`;
     if (tab === 'sound') return `${toggle('stSound', sound.on, 'Sounds on')}
       ${toggle('stPocket', (store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on', 'Keep playing when my screen is off')}
       ${toggle('stLock', store.get('fg.lock') !== 'off', 'Show the timer on my lock screen')}
@@ -1000,7 +1170,7 @@ function openSettings(tab = 'profile') {
       const user = await conn.saveProfile({ name, about, pic, privacy: priv });
       profile.name = user.name; saveProfile();
       if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: user.name });
-      toast('Saved.'); dlg.close(); if (!$('lobby').hidden) showLobby();
+      toast('Saved.'); dlg.close(); refreshHome();
     } catch (e) { toast(e.message); }
   };
   const wire = b => {
@@ -1013,6 +1183,9 @@ function openSettings(tab = 'profile') {
     b.querySelectorAll('[data-lv]').forEach(x => x.onclick = () => { setFocusLevel(x.dataset.lv); rerender(); });
     b.querySelectorAll('[data-tag]').forEach(x => x.onclick = () => { setTag(x.dataset.tag === myTag ? '' : x.dataset.tag); rerender(); });
     b.querySelectorAll('[data-g]').forEach(x => x.onclick = () => { conn.setGoal(+x.dataset.g); myStats.goal = +x.dataset.g; renderLevel(); rerender(); });
+    b.querySelectorAll('[data-look]').forEach(x => x.onclick = () => { BloomLook.set(x.dataset.look); rerender(); });
+    b.querySelector('#stFade')?.addEventListener('change', e => store.set('fg.fade', e.target.checked ? 'on' : 'off'));
+    b.querySelector('#stLive')?.addEventListener('click', openLiveStyle);
     b.querySelector('#stCalm')?.addEventListener('change', e => { store.set('fg.calm', e.target.checked ? 'on' : 'off'); applyCalm(); });
     b.querySelector('#stSound')?.addEventListener('change', e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); syncPocket(); });
     b.querySelector('#stPocket')?.addEventListener('change', e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); });
@@ -1056,7 +1229,7 @@ function applyCalm() {
 const dlg = $('dlg');
 let preview = null;
 function dialog(html, onOpen) {
-  preview?.dispose(); preview = null;
+  preview?.dispose(); preview = null; setCharacter(false);
   $('dlgBody').innerHTML = html;
   if (!dlg.open) dlg.showModal();
   // don't open on a ringed button; keyboard users still tab in from the top
@@ -1064,7 +1237,9 @@ function dialog(html, onOpen) {
   onOpen?.($('dlgBody'));
 }
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
-dlg.addEventListener('close', () => { preview?.dispose(); preview = null; });
+dlg.addEventListener('close', () => { preview?.dispose(); preview = null; if (tab === 'you' && !$('lobby').hidden) renderYou(); });
+// After a change to your name, picture or character, wherever you are on Home.
+function refreshHome() { if ($('lobby').hidden) return; renderHome(); renderFriends(); if (tab === 'you') renderYou(); }
 
 function confirmDlg(title, text, label, fn) {
   dialog(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="dlgFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" id="okBtn" type="button">${esc(label)}</button></div>`, b => b.querySelector('#okBtn').onclick = () => { fn(); dlg.close(); });
@@ -1254,7 +1429,7 @@ function openAvatar(tab) {
     b.querySelector('#saveAv').onclick = () => {
       profile.avatar = cleanAvatar(a, lv, badges, conn.user ? mine : null); profile.name = name.trim().slice(0, 24) || profile.name; saveProfile();
       if (state) conn.act({ type: 'avatar', avatar: profile.avatar, name: profile.name });
-      else if (!$('lobby').hidden) showLobby();
+      else refreshHome();
       dlg.close(); toast('Looking good.');
     };
   });
@@ -1288,7 +1463,7 @@ function openWorlds() {
   });
 }
 
-function updateSoundBtn() { $('soundBtn').innerHTML = sound.on ? ICONS.soundOn : ICONS.soundOff; }
+function updateSoundBtn() { $('soundBtn').innerHTML = `<i>🎵</i><span>Sound</span><em>${sound.on ? esc(SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'On') : 'Off'}</em>`; }
 // Your own mix for each sound mood, kept on this device.
 const mixes = () => { try { return JSON.parse(store.get('fg.mix') || '{}'); } catch { return {}; } };
 function useMood(id) {
@@ -1323,7 +1498,7 @@ function openSound() {
     wireMix();
     b.querySelector('#sOn').onchange = e => { sound.setOn(e.target.checked); store.set('fg.sound', e.target.checked ? 'on' : 'off'); updateSoundBtn(); sound.setTheme(state?.theme || 'meadow'); syncPocket(); };
     b.querySelector('#pocketOn').onchange = e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); if (e.target.checked) toast('Your mood keeps playing when the screen is off.'); };
-    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); useMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); syncPocket(); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelector('#mixBox').innerHTML = mixHtml(); wireMix(); });
+    b.querySelectorAll('[data-mood]').forEach(x => x.onclick = () => { turnOn(); useMood(x.dataset.mood); store.set('fg.mood', x.dataset.mood); updateSoundBtn(); syncPocket(); b.querySelectorAll('[data-mood]').forEach(y => y.setAttribute('aria-pressed', y === x)); b.querySelector('#mixBox').innerHTML = mixHtml(); wireMix(); });
     b.querySelector('#lockOn').onchange = e => { store.set('fg.lock', e.target.checked ? 'on' : 'off'); if (e.target.checked && state && state.phase !== 'idle') startLock(); else lock.stop(); };
   });
 }
@@ -1339,10 +1514,8 @@ let strict = focusLevel === 'strict', myTag = store.get('fg.tag') || '', hiddenA
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function renderModes() {
   const t = TAGS.find(x => x.id === myTag), L = FOCUS_LEVELS.find(x => x[0] === focusLevel);
-  $('tagChip').innerHTML = t ? `<span>${t.icon}</span>${esc(t.label)}` : '<span>🏷️</span>Add a tag';
-  $('tagChip').classList.toggle('on', !!t);
-  $('strictChip').innerHTML = `<span>${L[1]}</span>${L[2]} focus`;
-  $('strictChip').classList.toggle('on', focusLevel !== 'gentle');
+  $('tagChip').innerHTML = `<i>${t ? t.icon : '🏷️'}</i><span>Tag</span><em>${t ? esc(t.label) : 'None'}</em>`;
+  $('strictChip').innerHTML = `<i>${L[1]}</i><span>Focus level</span><em>${L[2]}</em>`;
 }
 function setFocusLevel(lv) {
   focusLevel = lv; strict = lv === 'strict'; store.set('fg.focus', lv);
@@ -1510,6 +1683,7 @@ function maybeAskInstall() {
   if (standaloneMode() || conn.mode !== 'live') return;
   const last = +(store.get('fg.installAsk') || 0);
   if (Date.now() - last < 4 * 86400000) return;
+  if (!(myStats.sessions > 0)) return; // nobody wants this before their first round
   setTimeout(() => { if (dlg.open || $('lobby').hidden) return; store.set('fg.installAsk', String(Date.now())); openInstall(); }, 1800);
 }
 function openInstall() {
@@ -1579,28 +1753,27 @@ let friendsTimer = 0;
 async function loadFriends() { try { friendsData = await conn.friends(); } catch {} renderFriends(); }
 function renderFriends() {
   const box = $('friendsBox'); if (!box || $('lobby').hidden) return;
+  $('tabs').querySelector('.dot')?.remove(); if (friendsData.requests.length) $('tabs').querySelector('[data-tab=friends]')?.insertAdjacentHTML('beforeend', '<i class="dot"></i>');
   const { friends, requests } = friendsData;
   // friends focusing right now, up top, one tap to join them
   const live = friends.filter(f => f.online && f.roomId), ln = $('liveNow');
   if (ln) { ln.hidden = !live.length;
-  ln.innerHTML = live.slice(0, 2).map(f => `<div class="liveRow"><span class="livePic">${picHtml(f, 34)}<i></i></span><div><b>${esc(f.name)}</b><span>focusing in ${esc(f.roomName || 'a world')}</span></div><button class="btn small primary" type="button" data-live="${esc(f.roomId)}">Join</button></div>`).join('') + (live.length > 2 ? `<p class="fine">+${live.length - 2} more friends focusing now</p>` : '');
+  ln.innerHTML = (live.length ? '<h2>Focusing now</h2>' : '') + live.slice(0, 2).map(f => `<div class="liveRow"><span class="livePic">${picHtml(f, 44)}<i></i></span><div><b>${esc(f.name)}</b><span>${esc(f.roomName || 'A world')}</span></div><button class="btn small primary" type="button" data-live="${esc(f.roomId)}">Join</button></div>`).join('') + (live.length > 2 ? `<p class="fine">+${live.length - 2} more friends focusing now</p>` : '');
   ln.querySelectorAll('[data-live]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.live); }); }
-  const qrBtn = `<button class="btn small qrBtn" type="button" id="myQrBtn">▦ My friend code</button>`;
-  if (!friends.length && !requests.length) { box.innerHTML = `<h2>Friends</h2><p class="fine">Show your friend code to someone and have them scan it with their phone camera, or tap someone’s name in a world to add them.</p>${qrBtn}`; $('myQrBtn').onclick = openMyQR; return; }
+  if (!friends.length && !requests.length) { box.innerHTML = '<div class="empty"><b>Focus is easier together</b><p>Show a friend your code and have them scan it with their camera. Or tap someone’s name in a world to add them.</p><button class="btn primary" type="button" id="firstQr">Show my friend code</button></div>'; $('firstQr').onclick = openMyQR; return; }
   const wk = Date.now() - 7 * 86400000;
   const myWeek = Math.round(Object.entries(myStats.days || {}).filter(([k]) => new Date(k + 'T12:00:00').getTime() > wk).reduce((a, [, v]) => a + v, 0));
   const board = [...friends.map(f => ({ ...f, week: f.week || 0, streak: f.streak || 0 })), { ...myPicData(), name: 'You', week: myWeek, streak: streak(myStats), me: true }].sort((a, b) => b.week - a.week).slice(0, 6);
   const hm = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
-  box.innerHTML = `<h2>Friends</h2>
-    ${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${picHtml(r, 26)}<b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
+  box.innerHTML = `${friends.length ? `<div class="leader"><div class="leaderHead"><b>This week</b><span class="fine">focus time</span></div>${board.map((r, i) => `<div class="lRow${r.me ? ' me' : ''}"><span class="lRank">${['🥇', '🥈', '🥉'][i] || i + 1}</span>${picHtml(r, 26)}<b>${esc(r.name)}</b>${r.streak > 1 ? `<span class="lStreak">🔥${r.streak}</span>` : ''}<span class="lMin">${hm(r.week)}</span></div>`).join('')}</div>` : ''}
+    <h2>${requests.length ? 'Wants to be friends' : 'Your friends'}</h2>
     ${requests.map(r => `<div class="friend req"><span class="dot"></span><b>${esc(r.name)}</b><span class="fine">wants to be friends</span><button class="btn small primary" data-acc="${esc(r.id)}">Accept</button><button class="btn small" data-dec="${esc(r.id)}">Not now</button></div>`).join('')}
     ${friends.sort((a, b) => b.online - a.online || (b.seen || 0) - (a.seen || 0)).map(f => {
       const quiet = !(f.online && f.roomId); // anyone not already in a world can get a ping
       const pinged = f.pinged && Date.now() - f.pinged < 3 * 3600000;
       const status = f.online ? (f.roomName ? `Focusing in ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
-      return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 38)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status} · level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small primary" data-join="${esc(f.roomId)}">Join</button>` : quiet ? `<button class="btn small pingBtn${pinged ? ' done' : ''}" data-ping="${esc(f.id)}" ${pinged ? 'disabled' : ''}>${pinged ? 'Pinged' : '👋 Ping'}</button>` : ''}</div>`;
+      return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 44)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status}, level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small primary" data-join="${esc(f.roomId)}">Join</button>` : quiet ? `<button class="btn small pingBtn${pinged ? ' done' : ''}" data-ping="${esc(f.id)}" ${pinged ? 'disabled' : ''}>${pinged ? 'Pinged' : '👋 Ping'}</button>` : ''}</div>`;
     }).join('')}`;
-  box.insertAdjacentHTML('beforeend', qrBtn); $('myQrBtn').onclick = openMyQR;
   box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
   box.querySelectorAll('[data-ping]').forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = 'Sending…';
@@ -1621,7 +1794,7 @@ async function loadMyWorlds() {
   const list = await conn.myWorlds();
   if (list === null) { box.innerHTML = myWorldsList.length ? box.innerHTML : ''; return; } // offline: keep what's shown
   myWorldsList = list;
-  renderMyWorlds();
+  renderMyWorlds(); renderHome();
 }
 function renderMyWorlds() {
   const box = $('myWorldsBox'), list = myWorldsList;
@@ -1631,12 +1804,9 @@ function renderMyWorlds() {
   const shown = showAllWorlds ? list : list.slice(0, 6);
   const empty = list.filter(w => !w.sessions && !w.online).length;
   box.innerHTML = `<div class="secHead"><h2>Your worlds</h2><button class="btn small ghost" id="tidyWorlds" type="button">${empty > 1 ? `Tidy up (${empty} empty)` : 'Manage'}</button></div>
-    <div class="myWorlds">${shown.map(w => `<div class="mwWrap"><button type="button" class="mw w-${esc(w.theme)}" data-r="${esc(w.id)}">
-      <span class="mwTop"><b>${esc(w.name)}</b>${w.online ? `<span class="mwLive">${w.online} here</span>` : ''}</span>
-      <span class="mwStage">${stage(w.totalMin)} · ${esc(THEME_INFO[w.theme]?.label || '')}${w.at ? ` · ${ago(w.at)}` : ''}</span>
-      <span class="mwStats">🌱 ${w.plants} plants · ${dur(w.totalMin)} grown</span>
-      <span class="mwNext">${esc(next(w.totalMin))}</span></button>
-      <button type="button" class="mwMore" data-more="${esc(w.id)}" aria-label="Options for ${esc(w.name)}">⋯</button></div>`).join('')}</div>
+    <div class="scenes">${shown.map(w => `<div class="sceneWrap"><button type="button" class="scene w-${esc(w.theme)}" data-r="${esc(w.id)}">
+      <span class="art">${w.online ? `<span class="mwLive">${w.online} here</span>` : ''}</span><b>${esc(w.name)}</b><small>${stage(w.totalMin)}, ${hoursMin(w.totalMin)} grown</small><small>${esc(next(w.totalMin))}</small></button>
+      <button type="button" class="mwMore" data-more="${esc(w.id)}" aria-label="Options for ${esc(w.name)}"><span>⋯</span></button></div>`).join('')}</div>
     ${list.length > 6 ? `<button class="btn small ghost wide" id="moreWorlds" type="button">${showAllWorlds ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
   box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.r); });
   box.querySelectorAll('[data-more]').forEach(b => b.onclick = () => worldOptions(list.find(w => w.id === b.dataset.more)));
@@ -1682,9 +1852,9 @@ async function loadWorlds() {
   const box = $('worldsBox'); if (!box) return;
   const worlds = await conn.worlds();
   const locked = !myStats.tutorial;
-  box.innerHTML = `<h2>Community worlds</h2>
-    ${locked ? '<p class="fine lockNote">Finish the 1-minute tutorial above to unlock these.</p>' : ''}
-    <div class="commWorlds${locked ? ' locked' : ''}">${worlds.map(w => `<button type="button" class="cw w-${esc(w.theme)}${w.online ? ' live' : ''}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><b>${esc(w.name)}</b><span>${esc(w.blurb || (w.by ? `A world by ${w.by}` : 'A world from the community'))}</span><small>${w.online ? `${w.online} here · ${w.focusing} focusing` : 'Quiet right now'}</small></button>`).join('')}</div>`;
+  box.innerHTML = `<h2>Open to everyone</h2>
+    ${locked ? '<p class="fine lockNote">These open after the one-minute warm-up on Home.</p>' : ''}
+    <div class="scenes">${worlds.map(w => `<button type="button" class="scene w-${esc(w.theme)}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><span class="art">${w.online ? `<span class="mwLive">${w.focusing ? `${w.focusing} focusing` : `${w.online} here`}</span>` : ''}</span><b>${esc(w.name)}</b><small>${esc(w.blurb || (w.by ? `A world by ${w.by}` : 'A world from the community'))}</small></button>`).join('')}</div>`;
   box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => enterRoom(b.dataset.w));
 }
 
@@ -1701,8 +1871,8 @@ function renderTutorialBox() {
 }
 const COACH = [
   { text: 'This little one is you. Tap the ground to walk around.', until: 'move' },
-  { text: 'Tap 🎯 to set your aim, then press Start focus. This warm-up round lasts just 1 minute.', until: 'start' },
-  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Tap 😊 React below to cheer.', until: 'react' },
+  { text: 'Say what you’re working on, then press Start. This warm-up round lasts just 1 minute.', until: 'start' },
+  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Tap the smile below to cheer.', until: 'react' },
   { text: 'Lovely. Stay with it until the round ends to grow your first plant.', until: 'done' },
 ];
 function showCoach() {
@@ -1731,7 +1901,7 @@ function endCoach(quiet) {
   myStats.tutorial = true;
   // back to normal round lengths for the next time
   if (state?.hostId === me) conn.act({ type: 'settings', settings: { focusMin: 25, shortMin: 5, longMin: 15, roundsBeforeLong: 4, autoNext: false } });
-  setTimeout(() => { milestone('🌍 Community worlds unlocked'); toast('Community worlds are open. Find Job Hunt HQ, Study Hall and Deep Work Den back on the start screen.', 'warm'); }, finished ? 4200 : 100);
+  setTimeout(() => { milestone('🌍 Community worlds unlocked'); toast('Community worlds are open. Find Job Hunt HQ, Study Hall and Deep Work Den in the Worlds tab.', 'warm'); }, finished ? 4200 : 100);
 }
 
 function weekData() {
@@ -1743,7 +1913,7 @@ function weekData() {
 
 function tagRows(s) {
   const rows = TAGS.map(t => ({ ...t, min: s.tags?.[t.id] || 0 })).filter(t => t.min > 0).sort((a, b) => b.min - a.min);
-  if (!rows.length) return '<h3>Where your time goes</h3><p class="fine">Tag a round (the 🏷️ button under the timer) to see where your focus goes.</p>';
+  if (!rows.length) return '<h3>Where your time goes</h3><p class="fine">Tag a round (swipe the timer up, then Tag) to see where your focus goes.</p>';
   const top = rows[0].min;
   return `<h3>Where your time goes</h3><div class="tagRows">${rows.map(t => `<div class="tagRow"><span>${t.icon} ${esc(t.label)}</span><span class="tagBar"><i style="width:${Math.max(4, t.min / top * 100)}%"></i></span><b>${dur(t.min)}</b></div>`).join('')}</div>`;
 }
@@ -1788,8 +1958,8 @@ async function shareCard(out) {
       g.fillStyle = fade; g.fillRect(0, H * 0.45, W, H * 0.3); g.fillStyle = th.sky[0]; g.fillRect(0, H * 0.72, W, H * 0.28);
     }
   } catch {}
-  await document.fonts?.load('600 80px Fraunces'); await document.fonts?.load('600 40px Inter');
-  const s = myStats, lv = myLevel(), serif = 'Fraunces, Georgia, serif', sans = 'Inter, system-ui, sans-serif';
+  await document.fonts?.load('600 80px Fraunces'); await document.fonts?.load('700 40px Rounded');
+  const s = myStats, lv = myLevel(), serif = 'Fraunces, Georgia, serif', sans = 'Rounded, system-ui, sans-serif';
   // brand pill
   g.font = `600 44px ${serif}`; const bw = g.measureText('Bloomodoro Worlds').width + 140;
   g.fillStyle = 'rgba(255,249,240,.92)'; roundRect(g, (W - bw) / 2, 90, bw, 100, 50); g.fill();

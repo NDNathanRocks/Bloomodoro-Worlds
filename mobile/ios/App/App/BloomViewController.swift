@@ -1,5 +1,6 @@
 import Capacitor
 import os
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -27,13 +28,12 @@ class BloomViewController: CAPBridgeViewController {
           await wait(Object.assign(() => document.querySelector('#loading.gone'), { what: 'end of loading' }));
           (await wait(shown('guestName'))).value = 'Sam';
           document.getElementById('guestForm').requestSubmit();
-          (await wait(shown('createForm'))).requestSubmit();
-          const start = await wait(shown('mainBtn'));
-          await new Promise(r => setTimeout(r, 2000));
+          (await wait(shown('goBtn'))).click();
+          await wait(Object.assign(() => document.getElementById('mainBtn').getAttribute('aria-label') === 'Pause', { what: 'a running round' }));
           document.getElementById('dlg').close();
-          if (!/Pause/.test(start.textContent)) start.click();
           return 'round started';
         """
+        LivePreviews.save()
         // Added to the page itself, so it runs once the page is there however slow the Mac is.
         guard let content = webView?.configuration.userContentController else { return }
         content.add(SelfTestLog(), name: "selftest")
@@ -48,6 +48,24 @@ class BloomViewController: CAPBridgeViewController {
 }
 
 #if DEBUG
+/// Draws every lock screen style to a picture, so the automated build can show them.
+@MainActor private enum LivePreviews {
+    static func save() {
+        let folder = URL.documentsDirectory.appending(path: "live")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for style in [BloomActivityAttributes.ContentState.Style.garden, .flower, .walk] {
+            for (name, stage, done) in [("start", 1, false), ("middle", 7, false), ("done", 11, true)] {
+                let state = BloomActivityAttributes.ContentState(
+                    phase: .focus, startsAt: .now, endsAt: .now.addingTimeInterval(1500), pausedLeft: Double(12 - stage) * 125,
+                    worldName: "Clover Garden", theme: "meadow", people: 3, style: style, stage: stage)
+                let picture = ImageRenderer(content: LockScreenView(state: state, done: done).frame(width: 408).background(LiveColor.night))
+                picture.scale = 2
+                try? picture.uiImage?.pngData()?.write(to: folder.appending(path: "\(style.rawValue)-\(name).png"))
+            }
+        }
+    }
+}
+
 private class SelfTestLog: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         Logger(subsystem: "com.bloomodoro.worlds", category: "selftest")

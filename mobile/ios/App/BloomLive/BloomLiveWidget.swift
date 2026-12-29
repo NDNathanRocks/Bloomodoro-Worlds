@@ -7,146 +7,66 @@ struct BloomWidgets: WidgetBundle {
     var body: some Widget { BloomLiveWidget() }
 }
 
-/// A basic first version, to prove the pieces work. The final look comes from the
-/// mockup that gets picked.
+/// The round on the lock screen and in the Dynamic Island, in the style picked in the app.
 struct BloomLiveWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: BloomActivityAttributes.self) { context in
             LockScreenView(state: context.state, done: context.isStale)
-                .activityBackgroundTint(Palette.night)
-                .activitySystemActionForegroundColor(Palette.petal)
+                .activityBackgroundTint(LiveColor.night)
+                .activitySystemActionForegroundColor(LiveColor.petal)
         } dynamicIsland: { context in
             let state = context.state, done = context.isStale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Bloom(open: done ? 1 : 0.55).frame(width: 44, height: 44).padding(.leading, 4)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if done {
+                            Text(state.title(done: true)).font(.system(size: 22, weight: .bold, design: .rounded))
+                        } else {
+                            Countdown(state: state, done: false).font(.system(size: 34, weight: .heavy, design: .rounded))
+                        }
+                    }
+                    .foregroundStyle(.white).padding(.leading, 8)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Countdown(state: state, done: done).font(.title2.weight(.semibold)).frame(maxWidth: 90, alignment: .trailing)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(state.title(done: done)).font(.headline).lineLimit(1)
+                    if state.style == .flower {
+                        PetalFlower(open: state.petals(done: done)).frame(width: 52, height: 52).padding(.trailing, 6)
+                    } else if state.people > 1 {
+                        Label("\(state.people)", systemImage: "person.2.fill").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(LiveColor.petalSoft).padding(.trailing, 8).padding(.top, 8)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        RoundBar(state: state, done: done)
-                        Text(state.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    switch state.style {
+                    case .garden: GardenScene(state: state, done: done).frame(height: 84).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    case .flower: Text(state.subtitle).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+                    case .walk: Walk(state: state, done: done).frame(height: 84).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }
-                    .padding(.horizontal, 4)
                 }
             } compactLeading: {
-                Bloom(open: done ? 1 : 0.55).frame(width: 22, height: 22)
+                SmallMark(state: state, done: done).frame(width: 24, height: 24)
             } compactTrailing: {
-                Countdown(state: state, done: done).font(.caption.weight(.semibold)).frame(maxWidth: 48)
+                // A set width: a counting text otherwise asks for the whole island and vanishes.
+                Countdown(state: state, done: done)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(LiveColor.petalSoft)
+                    .frame(width: 46, alignment: .trailing)
+                    .multilineTextAlignment(.trailing)
             } minimal: {
-                Bloom(open: done ? 1 : 0.55).frame(width: 20, height: 20)
+                SmallMark(state: state, done: done).frame(width: 22, height: 22)
             }
-            .keylineTint(Palette.petal)
+            .keylineTint(LiveColor.petal)
         }
     }
 }
 
-private struct LockScreenView: View {
-    let state: BloomActivityAttributes.ContentState
+private struct SmallMark: View {
+    let state: LiveState
     let done: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
-            Bloom(open: done ? 1 : 0.55).frame(width: 58, height: 58)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(state.title(done: done)).font(.headline).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Countdown(state: state, done: done).font(.title2.weight(.semibold)).frame(maxWidth: 96, alignment: .trailing)
-                }
-                RoundBar(state: state, done: done)
-                Text(state.subtitle).font(.caption).opacity(0.75).lineLimit(1)
-            }
+        switch state.style {
+        case .garden: Art(name: "bloom-\(done ? 4 : state.scene).png")
+        case .flower: PetalFlower(open: state.petals(done: done), closed: .white.opacity(0.28))
+        case .walk: if done { Campfire(lit: false) } else { Art(name: "chick.png") }
         }
-        .foregroundStyle(.white)
-        .padding(16)
-    }
-}
-
-/// The phone keeps this counting by itself, even with the app closed or offline.
-private struct Countdown: View {
-    let state: BloomActivityAttributes.ContentState
-    let done: Bool
-
-    var body: some View {
-        Group {
-            if done {
-                Image(systemName: "checkmark").accessibilityLabel("Finished")
-            } else if let left = state.pausedLeft {
-                Text(Duration.seconds(left.rounded(.up)).formatted(.time(pattern: .minuteSecond)))
-            } else {
-                Text(timerInterval: state.startsAt...state.endsAt, countsDown: true)
-            }
-        }
-        .monospacedDigit()
-        .multilineTextAlignment(.trailing)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-    }
-}
-
-private struct RoundBar: View {
-    let state: BloomActivityAttributes.ContentState
-    let done: Bool
-
-    var body: some View {
-        Group {
-            if done {
-                ProgressView(value: 1)
-            } else if let left = state.pausedLeft {
-                let length = state.endsAt.timeIntervalSince(state.startsAt)
-                ProgressView(value: max(0, min(1, 1 - left / max(1, length))))
-            } else {
-                ProgressView(timerInterval: state.startsAt...state.endsAt, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-            }
-        }
-        .tint(state.phase == .focus ? Palette.petal : Palette.leaf)
-        .accessibilityHidden(true)
-    }
-}
-
-private extension BloomActivityAttributes.ContentState {
-    func title(done: Bool) -> String {
-        if done { return phase == .focus ? "Round done" : "Break over" }
-        if pausedLeft != nil { return "Paused" }
-        return phase == .focus ? "Focusing" : "Break"
-    }
-
-    var subtitle: String { people > 1 ? "\(worldName) · \(people) together" : worldName }
-}
-
-private enum Palette {
-    static let night = Color(red: 0.17, green: 0.14, blue: 0.13)
-    static let petal = Color(red: 0.96, green: 0.62, blue: 0.69)
-    static let petalDeep = Color(red: 0.82, green: 0.40, blue: 0.45)
-    static let honey = Color(red: 0.95, green: 0.75, blue: 0.35)
-    static let leaf = Color(red: 0.55, green: 0.75, blue: 0.48)
-}
-
-/// A flower that is a closed bud at 0 and fully open at 1.
-private struct Bloom: View {
-    let open: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            let size = min(geo.size.width, geo.size.height)
-            ZStack {
-                ForEach(0..<8, id: \.self) { i in
-                    Capsule()
-                        .fill(i.isMultiple(of: 2) ? Palette.petal : Palette.petalDeep)
-                        .frame(width: size * 0.26, height: size * (0.24 + 0.24 * open))
-                        .offset(y: -size * (0.10 + 0.16 * open))
-                        .rotationEffect(.degrees(Double(i) * 45))
-                }
-                Circle().fill(Palette.honey).frame(width: size * 0.28)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .accessibilityHidden(true)
     }
 }
