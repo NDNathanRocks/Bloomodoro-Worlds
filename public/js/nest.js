@@ -37,7 +37,7 @@ export function nestNow(stats, now) {
 }
 export function nestCard(stats, now) {
   const n = nestNow(stats, now);
-  return `<button type="button" class="nestCard ${n.state}" id="nestCard"><span class="nestPic">${n.egg ? eggSvg(n.egg.rarity) : ''}${NEST}</span>
+  return `<button type="button" class="nestCard nest-${n.state}" id="nestCard"><span class="nestPic">${n.egg ? eggSvg(n.egg.rarity) : ''}${NEST}</span>
     <span class="nestTx"><b>${n.title}</b><small>${n.text}</small>${n.state === 'warming' ? `<span class="nestBar"><i style="width:${(n.pct * 100).toFixed(1)}%"></i></span>` : ''}</span>
     ${n.state === 'ready' ? '<span class="nestGo">Hatch</span>' : n.waiting ? `<span class="nestMore">+${n.waiting}</span>` : ''}</button>`;
 }
@@ -45,7 +45,7 @@ const pct = x => x >= 0.0995 ? Math.round(x * 100) + '%' : (x * 100).toFixed(1).
 export function nestHtml(stats, now) {
   const n = nestNow(stats, now), wait = (stats?.nest?.eggs || []).filter(e => !e.start);
   return `<h2>Your nest</h2>
-    <div class="nestBig ${n.state}"><span class="nestPic">${n.egg ? eggSvg(n.egg.rarity) : ''}${NEST}</span><b>${n.title}</b><p>${n.text}</p>
+    <div class="nestBig nest-${n.state}"><span class="nestPic">${n.egg ? eggSvg(n.egg.rarity) : ''}${NEST}</span><b>${n.title}</b><p>${n.text}</p>
       ${n.state === 'warming' ? `<span class="nestBar"><i style="width:${(n.pct * 100).toFixed(1)}%"></i></span>` : ''}${n.state === 'ready' ? '<button type="button" class="btn primary big" id="hatchBtn">Hatch it</button>' : ''}</div>
     ${wait.length ? `<h3>Waiting for the nest</h3><div class="menuList">${wait.map((e, i) => `<div class="btn listRow eggRow">${eggSvg(e.rarity)}<span>${RARITY[e.rarity].label} egg<small>${EGG_HOURS[e.rarity]} hours in the nest</small></span>${i ? `<button type="button" class="btn small" data-next="${e.id}">Warm next</button>` : '<em>Next</em>'}</div>`).join('')}</div>` : ''}
     <p class="fine">Eggs hatch in real hours, and focusing more doesn’t hurry them. Your nest warms one egg, and ${EGG_MAX - 1} more can wait. When all ${EGG_MAX} places are taken, rounds bring no eggs. Levels and milestones always bring theirs.</p>

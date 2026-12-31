@@ -7,7 +7,7 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson, reviveIn } from './public/js/room.js';
+import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson, reviveIn, weekOf } from './public/js/room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests, newUnlocks, TAGS } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
 import { grantDrop, owned, LOOT_BY_ID } from './public/js/loot.js';
@@ -480,7 +480,7 @@ app.get('/api/myworlds', wrap(async (req, res) => {
     if (!d || d.official || (d.bans && d.bans[u.id] != null)) continue;
     keep.unshift(id);
     const online = live ? [...live.members.values()].filter(m => m.online).length : 0;
-    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online, at: u.roomAt?.[id] || 0 });
+    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online, at: u.roomAt?.[id] || 0, week: d.garden ? weekOf(d.garden, Date.now()) : null });
   }
   // tidy away worlds that were deleted or that you can no longer open
   if (keep.length !== (u.rooms || []).length) { u.rooms = keep; store.putUser(u); }
@@ -614,7 +614,12 @@ async function getRoom(id, create = null) {
   const room = new RoomCore({ id, name: create?.name, theme: create?.theme, saved, hostId: create?.hostId, isPublic: create?.isPublic, official: create?.official });
   if (!saved && create?.settings) room.settings = { ...room.settings, ...create.settings };
   room.on((type, data) => {
-    if (type === 'state') { io.to(id).emit('state', data); store.putRoom(room.save()); }
+    if (type === 'state') {
+      io.to(id).emit('state', data); store.putRoom(room.save());
+      // Friends see who is focusing, so tell them when a round starts, stops or pauses.
+      const now = data.phase + !!data.pausedLeft;
+      if (room.told !== now) { room.told = now; for (const m of room.members.values()) if (m.online) store.getUser(m.id).then(u => u && tellFriends(u)).catch(() => {}); }
+    }
     else if (type === 'fx') {
       io.to(id).emit('fx', data);
       if (data.kind === 'paused') pushRoom(room, { title: `${data.name} paused the timer`, body: `${room.name} is on hold for everyone.` }, data.from);

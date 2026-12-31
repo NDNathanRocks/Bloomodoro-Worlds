@@ -1,7 +1,7 @@
 // Talks to App Store Connect from GitHub Actions, where the keys live.
 // Only prints results picked by hand below: never a key, a token, the team ID,
 // or Apple's raw replies, because this repo and its logs are public.
-//   node scripts/app-store.mjs register   makes sure the bundle IDs exist, with Sign in with Apple on
+//   node scripts/app-store.mjs register   makes sure the bundle IDs exist, with Sign in with Apple and links on
 //   node scripts/app-store.mjs key FILE   writes the key file for Xcode
 //   node scripts/app-store.mjs builds     lists the newest TestFlight builds
 //   node scripts/app-store.mjs testers    lets everyone on the team test every build in TestFlight
@@ -77,6 +77,10 @@ async function register() {
       attributes: { capabilityType: 'APPLE_ID_AUTH', settings: [{ key: 'APPLE_ID_AUTH_APP_CONSENT', options: [{ key: 'PRIMARY_APP_CONSENT' }] }] },
       relationships: { bundleId: { data: { type: 'bundleIds', id: app.id } } } } });
   }
+  // Lets invite links open the app.
+  const links = async () => (await apple(`bundleIds/${app.id}/bundleIdCapabilities`)).data.some(c => c.attributes.capabilityType === 'ASSOCIATED_DOMAINS');
+  if (!await links()) await apple('bundleIdCapabilities', { data: { type: 'bundleIdCapabilities', attributes: { capabilityType: 'ASSOCIATED_DOMAINS', settings: [] }, relationships: { bundleId: { data: { type: 'bundleIds', id: app.id } } } } });
+  console.log(`Links that open the app: ${await links() ? 'on' : 'OFF'}`);
   console.log(`Sign in with Apple: ${await has() ? 'on' : 'OFF'}`);
   console.log(`App in App Store Connect: ${await findApp() ? 'exists' : 'not created yet'}`);
 }

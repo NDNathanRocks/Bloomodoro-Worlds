@@ -95,3 +95,15 @@ test('iPhones are told which links open the app', async () => {
   assert.match(r.headers.get('content-type'), /json/);
   assert.deepEqual((await r.json()).applinks.details[0].appIDs, ['TEAM123456.com.bloomodoro.worlds']);
 });
+
+test('friends hear when you start focusing, and your worlds show this week’s goal', async () => {
+  const [a, b] = await Promise.all([guest('Fern'), guest('Moss')]);
+  await edit(d => { d.users[a.user.id].friends = [b.user.id]; d.users[b.user.id].friends = [a.user.id]; });
+  const [sa, sb] = await Promise.all([connect(a.token), connect(b.token)]);
+  const { id } = await call(sa, 'create', { name: 'Together', theme: 'meadow' }); await call(sa, 'join', { roomId: id });
+  const heard = wait(sb, 'friends', f => f.friends[0]?.focusing);
+  sa.emit('act', { type: 'weekGoal', min: 600 }); sa.emit('act', { type: 'start' });
+  const f = (await heard).friends[0]; assert.ok(f.endsAt > Date.now() + 20 * MIN);
+  const list = await (await fetch(BASE + '/api/myworlds', { headers: { authorization: 'Bearer ' + a.token } })).json();
+  assert.equal(list.worlds[0].week.goal, 600); assert.equal(list.worlds[0].week.min, 0);
+});

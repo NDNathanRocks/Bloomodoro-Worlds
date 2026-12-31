@@ -19,7 +19,10 @@ public class BloomNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "remind", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signInApple", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signInGoogle", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "review", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "review", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pendingLink", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "strictWatch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "awayInfo", returnType: CAPPluginReturnPromise)
     ]
 
     private let log = Logger(subsystem: "com.bloomodoro.worlds", category: "native")
@@ -27,6 +30,24 @@ public class BloomNativePlugin: CAPPlugin, CAPBridgedPlugin {
     private var appleCall: CAPPluginCall?
     private var appleNonce = ""
     private var googleSession: ASWebAuthenticationSession?
+
+    /// The strict round that is running, if there is one.
+    private struct Watch { let until: Date; let room: String; let url: URL?; let token: String }
+    private var watch: Watch?
+    private var awayTask = UIBackgroundTaskIdentifier.invalid
+    private var backAt = Date.distantPast
+    private var backLocked = false
+    private static let lockedKey = "bloom.awayLocked"
+
+    override public func load() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(phoneLocked), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        center.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(linkArrived), name: BloomLinks.arrived, object: nil)
+        // If iOS closed the app while the phone was locked, the note from then is still here.
+        cameBack()
+    }
 
     // MARK: Haptics
 
@@ -57,22 +78,113 @@ public class BloomNativePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// Replaces every waiting reminder, so there are never old ones left over.
+    /// Replaces the waiting reminders named in `owns`, so there are never old ones left over
+    /// and the round's reminders and the egg's don't wipe each other.
     @objc func remind(_ call: CAPPluginCall) {
         let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
+        let owns = (call.getArray("owns") ?? []).compactMap { $0 as? String }
+        if owns.isEmpty { center.removeAllPendingNotificationRequests() } else { center.removePendingNotificationRequests(withIdentifiers: owns) }
         let alerts = (call.getArray("alerts") ?? []).compactMap { $0 as? [String: Any] }
         for alert in alerts.prefix(4) {
             guard let id = alert["id"] as? String, let title = alert["title"] as? String,
-                  let seconds = (alert["in"] as? NSNumber)?.doubleValue, seconds.isFinite, seconds >= 1, seconds < 86400 else { continue }
+                  let seconds = (alert["in"] as? NSNumber)?.doubleValue, seconds.isFinite, seconds >= 1, seconds < 5 * 86400 else { continue }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = alert["body"] as? String ?? ""
             content.sound = .default
-            content.threadIdentifier = "round"
+            content.threadIdentifier = id == "egg" ? "egg" : "round"
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
         }
         call.resolve()
+    }
+
+    // MARK: Links that open the app
+
+    /// The link the app was opened with, once.
+    @objc func pendingLink(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["url": BloomLinks.waiting?.absoluteString ?? ""])
+            BloomLinks.waiting = nil
+        }
+    }
+
+    @objc private func linkArrived() { bridge?.triggerWindowJSEvent(eventName: "bloomLink") }
+
+    // MARK: Strict rounds
+
+    /// The web part says when a strict round starts, changes and ends.
+    @objc func strictWatch(_ call: CAPPluginCall) {
+        let seconds = call.getDouble("seconds") ?? 0
+        let next = call.getBool("on") == true && seconds.isFinite && seconds > 0
+            ? Watch(until: Date().addingTimeInterval(min(seconds, 86400)), room: call.getString("room") ?? "", url: URL(string: call.getString("url") ?? ""), token: call.getString("token") ?? "")
+            : nil
+        DispatchQueue.main.async {
+            self.watch = next
+            if next == nil { self.dropNudge() }
+            call.resolve()
+        }
+    }
+
+    /// Whether the app has just come back from a locked phone. Other apps count as leaving, a locked phone doesn't.
+    @objc func awayInfo(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            // The pages can hear about coming back a moment before this does.
+            if UserDefaults.standard.bool(forKey: Self.lockedKey), UIApplication.shared.applicationState != .background { self.cameBack() }
+            call.resolve(["locked": self.backLocked && Date().timeIntervalSince(self.backAt) < 20])
+        }
+    }
+
+    @objc private func wentAway() {
+        UserDefaults.standard.set(false, forKey: Self.lockedKey)
+        backLocked = false
+        guard let round = watch, round.until.timeIntervalSinceNow > 1 else { return }
+        // iOS gives about 30 seconds in the background: enough to notice the phone being locked,
+        // which shows about 10 seconds after the side button is pressed.
+        endAwayTask()
+        awayTask = UIApplication.shared.beginBackgroundTask(withName: "strict round") { [weak self] in self?.endAwayTask() }
+        guard round.until.timeIntervalSinceNow > 20 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Come back to your round 🌱"
+        content.body = "About 15 seconds until your plant wilts."
+        content.sound = .default
+        content.threadIdentifier = "round"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "strict", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 15, repeats: false)))
+    }
+
+    /// Only phones with a passcode send this.
+    @objc private func phoneLocked() {
+        guard UIApplication.shared.applicationState == .background else { return }
+        guard awayTask != .invalid else { return } // left for another app and locked later: that was leaving
+        UserDefaults.standard.set(true, forKey: Self.lockedKey)
+        dropNudge()
+        guard let round = watch, let url = round.url, url.scheme == "https", !round.token.isEmpty,
+              let body = try? JSONSerialization.data(withJSONObject: ["room": round.room]) else { endAwayTask(); return }
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + round.token, forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+        URLSession.shared.dataTask(with: request) { [weak self] _, _, _ in DispatchQueue.main.async { self?.endAwayTask() } }.resume()
+    }
+
+    @objc private func cameBack() {
+        backLocked = UserDefaults.standard.bool(forKey: Self.lockedKey)
+        backAt = Date()
+        UserDefaults.standard.set(false, forKey: Self.lockedKey)
+        dropNudge()
+        endAwayTask()
+    }
+
+    private func dropNudge() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["strict"])
+        center.removeDeliveredNotifications(withIdentifiers: ["strict"])
+    }
+
+    private func endAwayTask() {
+        guard awayTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awayTask)
+        awayTask = .invalid
     }
 
     // MARK: Rating card

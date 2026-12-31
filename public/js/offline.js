@@ -1,7 +1,7 @@
 // Focusing with no connection. The same room rules run on the device, in your own world
 // and with your own progress. Finished rounds wait in a list and are sent in once the
 // phone is back online, where the server checks and counts them.
-import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
+import { RoomCore, emptyStats, creditRound, dayKey, weekOf } from './room.js';
 import { levelFromXp } from './progression.js';
 import { owned } from './loot.js';
 import { moderate } from './moderation.js';
@@ -137,7 +137,7 @@ export class OfflineConnection {
     this.room.act(this.user.id, msg);
   }
 
-  async myWorlds() { return this.rooms().map(d => ({ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 })); }
+  async myWorlds() { return this.rooms().map(d => ({ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0, week: d.garden ? weekOf(d.garden, Date.now()) : null })); }
   setGoal(min) { this.user.stats.goal = Math.round(min); this.save(); this.fire('stats', this.user.stats); }
   reflect(feel) { const f = this.user.stats.feel ||= { great: 0, okay: 0, meh: 0 }; f[feel] = (f[feel] || 0) + 1; this.save(); }
   tutorialDone() { this.user.stats.tutorial = true; this.save(); this.fire('stats', this.user.stats); }

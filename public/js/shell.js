@@ -13,6 +13,21 @@ export function flowerBed(todayMin, goalMin, len) {
   return Array.from({ length: spots }, (_, i) => Math.max(0, Math.min(1, (todayMin - i * each) / each)));
 }
 
+// What a link asks for: a world to join, or a person to befriend.
+export function readLink(href) {
+  let u; try { u = new URL(href); } catch { return { room: '', friend: '' }; }
+  const room = u.pathname.match(/\/r\/([^/]+)$/)?.[1] || u.searchParams.get('room') || '';
+  return { room: /^[A-Za-z0-9]{4,12}$/.test(room) ? room.toLowerCase() : '', friend: (u.searchParams.get('friend') || '').slice(0, 80) };
+}
+
+// Friends in a world right now: the ones focusing first, and the longest rounds before the ones nearly over.
+export function focusingNow(friends, now) {
+  return friends.filter(f => f.online && f.roomId)
+    .map(f => ({ ...f, left: f.focusing ? Math.max(1, Math.ceil((f.endsAt - now) / 60000)) : 0 }))
+    .sort((a, b) => b.left - a.left)
+    .map(f => ({ ...f, text: f.left ? `${f.left} min left in ${f.roomName || 'their world'}` : `In ${f.roomName || 'a world'}` }));
+}
+
 export const hoursMin = min => { const m = Math.round(min), h = Math.floor(m / 60); return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`; };
 
 // The piece of the screen next to a panel that is left for the world. A panel along

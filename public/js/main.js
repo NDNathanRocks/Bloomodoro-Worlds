@@ -3,12 +3,12 @@ import { createConnection, askServer, store, IN_APP, SERVER, SITE } from './net.
 import { waiting } from './offline.js';
 import { buzz, native, hasNative, Reminders, EggReminder, wasLocked } from './native.js';
 import { LiveRound, LIVE_STYLES } from './live.js';
-import { LENGTHS, breaksFor, flowerBed, hoursMin, spaceBeside, mainAction } from './shell.js';
+import { LENGTHS, breaksFor, flowerBed, hoursMin, spaceBeside, mainAction, readLink, focusingNow } from './shell.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
 import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
 import { GAMES, startGame } from './arcade.js';
-import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
+import { THEMES, LANDMARKS, WEEK_GOALS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
 import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rarityOdds, luckFor, dropChance, itemChance, owned } from './loot.js';
 import { warming, readyAt, EGG_HOURS } from './eggs.js';
 import { nestCard, nestHtml, nestNow, eggSvg } from './nest.js';
@@ -97,8 +97,9 @@ async function boot() {
   if (conn.user) syncBlocked(conn.user);
   BloomLoading.done();
   if (world instanceof FlatWorld) toast('This browser can’t show the 3D world, so you’re seeing the simple view. Everything else works.');
-  const invited = roomFromUrl();
-  pendingFriend = new URLSearchParams(location.search).get('friend') || '';
+  // On the website the link is the address. The iPhone app is handed the one it was opened with.
+  const opened = readLink(hasNative() ? await openedLink() : location.href), invited = opened.room || null;
+  pendingFriend = opened.friend;
   if (pendingFriend) history.replaceState(null, '', location.pathname);
   if (conn.mode === 'offline') watchForServer();
   if (conn.user && conn.mode === 'live') bringOfflineRounds();
@@ -177,12 +178,21 @@ function samplePlants() {
   return Array.from({ length: 12 }, (_, i) => { const a = i * 2.4, r = 2.2 + Math.sqrt(i / 12) * 5.4; return { id: 's' + i, kind: kinds[i % 7], x: Math.cos(a) * r, z: Math.sin(a) * r, g: 0.4 + (i % 3) * 0.3, color: STARTER_COLORS[i % 4] }; });
 }
 
-function roomFromUrl() {
-  const m = location.pathname.match(/\/r\/([A-Za-z0-9]{4,12})$/);
-  if (m) return m[1].toLowerCase();
-  const q = new URLSearchParams(location.search).get('room');
-  return q && /^[A-Za-z0-9]{4,12}$/.test(q) ? q.toLowerCase() : null;
-}
+const openedLink = async () => { try { return (await native('pendingLink')).url || ''; } catch { return ''; } };
+// A link tapped while the app is already open.
+addEventListener('bloomLink', async () => {
+  if (!conn || !$('loading').classList.contains('gone')) return; // still starting: boot picks it up
+  const { room, friend } = readLink(await openedLink());
+  if (!room && !friend) return;
+  if (conn.mode !== 'live') return toast('That link needs a connection. Try it again once you’re online.');
+  if (friend) { if (!conn.user) { pendingFriend = friend; return showWelcome(); } const r = await conn.friendCode(friend); r?.ok ? (toast(`You and ${r.name} are friends now 🌱`, 'warm'), confetti(80), loadFriends()) : toast(r?.error || 'That friend link didn’t work.'); return; }
+  if (!conn.user) return showWelcome(room);
+  if (state?.id === room) return;
+  if (dlg.open) dlg.close();
+  if (state && state.phase === 'focus') return toast('You’re in a round. Join your friend’s world now?', 'warm', { label: 'Join', fn: () => { if (state) leaveNow(); enterRoom(room); } }, 20000);
+  if (state) leaveNow();
+  enterRoom(room);
+});
 function inviteLink(id) { return `${SITE}/?room=${id}`; }
 function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 22 ? 'Good evening' : 'Hello, night owl'; }
 
@@ -304,7 +314,7 @@ function showLobby(invited) {
   if (pendingFriend) { const code = pendingFriend; pendingFriend = ''; conn.friendCode(code).then(r => { if (r?.ok) { toast(`You and ${r.name} are friends now 🌱`, 'warm'); confetti(80); loadFriends(); } else if (r?.error) toast(r.error); }); }
   $('homeLevel').onclick = () => openJourney();
   $('myQrBtn').onclick = openMyQR;
-  $('goBtn').onclick = startFocusing;
+  $('goBtn').onclick = $('fullRound').onclick = startFocusing;
   $('newWorldBtn').onclick = () => showNewWorld($('newWorld').hidden);
   showNewWorld(false);
   let pick = 'meadow', suggested = worldName(pick);
@@ -379,9 +389,14 @@ function renderHome() {
   $('offNote').hidden = conn.mode !== 'offline';
   $('offText').textContent = unsent ? `You’re offline. ${unsent} round${unsent > 1 ? 's' : ''} saved here, ready to send when you’re back.` : 'You’re offline. Focus as usual, and your rounds are saved for when you’re back.';
   $('homeTitle').textContent = w ? w.name : `${greeting()}, ${name}`;
-  $('homeSub').textContent = w ? `${greeting()}, ${name}` : 'Your first round plants your first flower';
+  $('homeSub').textContent = w ? `${greeting()}, ${name}` : myStats.sessions ? 'Ready when you are' : 'Your first round plants your first flower';
   $('homeLevel').innerHTML = `<span class="lvRing" style="--p:${lv.pct}"><b>${lv.level}</b></span>${st ? `🔥 ${st} day${st > 1 ? 's' : ''}` : esc(lv.title)}`;
-  if (!$('goBtn').disabled) $('goBtn').innerHTML = ICONS.play + 'Start focusing';
+  const fresh = isNew();
+  $('lens').hidden = fresh; $('fullRound').hidden = !fresh; $('bedBox').hidden = $('questsBox').hidden = fresh;
+  if (fresh) $('homeSub').textContent = 'One minute is all it takes to plant your first flower';
+  if (!$('goBtn').disabled) $('goBtn').innerHTML = ICONS.play + (fresh ? 'Plant your first flower' : 'Start focusing');
+  const wk = !fresh && w?.week; $('weekBox').innerHTML = wk && !w.official ? `<button type="button" class="weekRow" id="weekRow"><span>This week in ${esc(w.name)}<em>${wk.hit ? 'Goal reached 🌸' : `${hoursMin(wk.min)} of ${hoursMin(wk.goal)}`}</em></span><span class="nestBar"><i style="width:${Math.min(100, wk.min / wk.goal * 100)}%"></i></span></button>` : '';
+  $('weekRow')?.addEventListener('click', () => openWeek(w));
   $('lens').innerHTML = lens.map(n => `<button type="button" aria-pressed="${n === roundLen}" data-len="${n}">${n} min</button>`).join('');
   $('lens').querySelectorAll('button').forEach(b => b.onclick = () => { roundLen = +b.dataset.len; store.set('fg.len', roundLen); renderHome(); $('lens').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); });
   const today = myStats.days?.[dayKey()] || 0, goal = myStats.goal || 100, bed = flowerBed(today, goal, 25);
@@ -399,9 +414,25 @@ function sprout(g, i) {
   const top = 46 - g * 26, c = PETALS[i % PETALS.length];
   return `<svg class="up" viewBox="0 0 60 62" aria-hidden="true"><path d="M30 62V${top}" stroke="#3b9566" stroke-width="4" stroke-linecap="round"/>${g > .4 ? '<path d="M30 50c-12 0-15-7-15-13 9 0 15 5 15 13zM30 44c11 0 14-6 14-12-8 0-14 4-14 12z" fill="#4da374"/>' : ''}${g === 1 ? [0, 72, 144, 216, 288].map(a => `<ellipse cx="30" cy="11" rx="6.5" ry="8.500" fill="${c}" transform="rotate(${a} 30 19)"/>`).join('') + `<circle cx="30" cy="19" r="5" fill="${c === '#ffc83d' ? '#8a5a2b' : '#ffe08a'}"/>` : `<path d="M30 ${top + 2}c-7 0-10-5-10-9 6 0 10 3 10 9zM30 ${top + 2}c7 0 10-5 10-9-6 0-10 3-10 9z" fill="#7cc79b"/>`}</svg>`;
 }
-// One tap from Home to a running round, in the world you were in last.
-async function startFocusing() {
+// Someone who has never finished a round.
+const isNew = () => !myStats.tutorial && !myStats.sessions;
+// Their first tap starts a one-minute round in their own new world. Short, so they see
+// a flower open and find an egg before anything asks more of them.
+async function firstRound() {
   const btn = $('goBtn'); if (btn.disabled) return;
+  sound.start(); btn.disabled = true; btn.textContent = 'Planting your world…';
+  try {
+    const id = await conn.create({ name: worldName('meadow'), theme: 'meadow', quick: true });
+    coach = { step: 0 }; await enterRoom(id);
+    if (state?.phase === 'idle') conn.act({ type: 'start' });
+    showCoach();
+  } catch (e) { coach = null; toast(e.message, '', conn.mode === 'live' ? offlineAction() : null); }
+  finally { btn.disabled = false; renderHome(); }
+}
+// One tap from Home to a running round, in the world you were in last.
+async function startFocusing(e) {
+  const btn = $('goBtn'); if (btn.disabled) return;
+  if (isNew() && e?.currentTarget === btn) return firstRound();
   sound.start(); btn.disabled = true; btn.textContent = 'Opening your world…';
   try {
     if (!myWorldsList.length) await loadMyWorlds();
@@ -595,12 +626,12 @@ function renderTimer() {
   $('roundBar').style.width = (progress * 100).toFixed(1) + '%';
   world.setPhase(ph, ph === 'focus' ? progress : 0);
   const withMe = state.members.filter(m => m.online).length - 1;
-  $('phaseChip').textContent = paused ? 'Paused' : ph === 'focus' ? (withMe > 0 ? `Focusing with ${withMe}` : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') : `${state.settings.shortMin} min break after`;
+  const mine = state.members.find(m => m.id === me), vow = ph === 'focus' && !!mine?.vow && !mine.broke;
+  $('phaseChip').textContent = paused ? 'Paused' : mine?.broke && ph === 'focus' ? 'Won’t count' : ph === 'focus' ? (vow ? '🔒 ' : '') + (withMe > 0 ? `Focusing with ${withMe}` : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') : `${state.settings.shortMin} min break after`;
   const endsAt = ph !== 'idle' && !paused ? new Date(Date.now() + left).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase() + 'm') : '';
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} / ${state.settings.shortMin} min` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
-  const mine = state.members.find(m => m.id === me), vow = ph === 'focus' && !!mine?.vow;
-  watchStrict(vow && !mine.broke && !paused, left);
+  watchStrict(vow && !paused, left);
   $('hint').textContent = ph === 'focus' ? (mine?.broke ? 'Your plant wilted, so this round won’t count. Stay with the next strict one to bring it back.' : vow ? `🔒 Strict until the round ends. Up to 30 seconds away is fine${hasNative() ? ', and so is locking your phone' : ''}.` : focusing > 1 ? `${focusing} of you are focusing. The bloom opens as you go.` : 'The bloom in the middle opens as you go.')
     : ph === 'break' ? 'Stretch, sip something, wander over to a friend.' : state.official ? 'This world starts the next round by itself.' : '';
   const isHost = state.hostId === me, official = !!state.official;
@@ -806,6 +837,7 @@ function handleFx(fx) {
     case 'gscore': if (gameView && fx.gid === gameView.gid) { gameView.live[fx.from] = fx.score; renderArcBoard(); } break;
     case 'reported': if (fx.to === me) toast(`Thanks for telling us. ${fx.name} is blocked for you, and the report was sent.`); break;
     case 'reportHost': if (fx.to === me) toast(`${fx.name} was reported by someone here${fx.count > 1 ? ` (${fx.count} reports)` : ''}.`, 'warm', { label: 'Remove them', fn: () => conn.act({ type: 'kick', to: fx.uid }) }); break;
+    case 'weekGoal': milestone('🌸 This week’s goal reached'); confetti(160); sound.chime(); addFeed({ kind: 'system', text: `Together you reached this week’s goal of ${hoursMin(fx.goal)}.` }); break;
     case 'wilted': break; // the world itself says who broke their promise (see lostStrict)
     case 'askPause':
       if (fx.to === me) { sound.nudge(); toast(`${fx.name} asked to pause`, 'warm', { label: 'Pause for all', fn: () => conn.act({ type: 'pause' }) }); notify(`${fx.name} asked to pause`, 'Tap to open the garden.'); }
@@ -893,6 +925,8 @@ function onProgress(p) {
   if (!p.held) { p.held = true; return setTimeout(() => onProgress(p), 2600); }
   if (Date.now() - lastRoundDoneAt < 2500 || !$('roundDone').hidden) return setTimeout(() => onProgress(p), 600);
   if (p.drop && !p.dropShown) { p.dropShown = true; return showDrop(p.drop, () => onProgress(p)); }
+  // Whoever skips the one-minute start and finishes a real round knows the way too.
+  if (!myStats.tutorial && !coach && myStats.sessions) { conn.tutorialDone(); myStats.tutorial = true; }
   if (p.eggs?.length) { const e = p.eggs.shift(); return showEgg(e, () => onProgress(p)); }
   renderLevel();
   if (p.bonus && p.toLevel === p.fromLevel) toast(`+${p.bonus} XP for finishing the tutorial`, 'warm');
@@ -1900,6 +1934,7 @@ function maybeShowNews() {
       <ul class="news">
         <li><span>🥚</span><div><b>Pets hatch from eggs</b>Focus rounds can bring an egg. It warms in your nest for real hours, and ten new pets are hiding in them. The pets you have stay yours.</div></li>
         <li><span>🔒</span><div><b>A stricter Strict mode</b>More than 30 seconds away and a plant wilts until your next strict round. Locking your iPhone is fine.</div></li>
+        <li><span>🗓️</span><div><b>A weekly goal for each world</b>Everyone’s focus adds up. Hosts pick the goal under More.</div></li>
         <li><span>👒</span><div><b>Try before you earn</b>Tap any locked hat, pet, aura or trail to see it on you, and pick one as your goal.</div></li>
         <li><span>🎨</span><div><b>Brighter colors</b>24 new colors for your character, under You.</div></li>
         <li><span>🏡</span><div><b>A calmer Home</b>One button starts a round in your last world. Worlds, friends and you each have their own tab.</div></li>
@@ -1963,9 +1998,9 @@ function renderFriends() {
   $('tabs').querySelector('.dot')?.remove(); if (friendsData.requests.length) $('tabs').querySelector('[data-tab=friends]')?.insertAdjacentHTML('beforeend', '<i class="dot"></i>');
   const { friends, requests } = friendsData;
   // friends focusing right now, up top, one tap to join them
-  const live = friends.filter(f => f.online && f.roomId), ln = $('liveNow');
+  const live = focusingNow(friends, conn.serverNow()), busy = live.filter(f => f.left), ln = $('liveNow');
   if (ln) { ln.hidden = !live.length;
-  ln.innerHTML = (live.length ? '<h2>Focusing now</h2>' : '') + live.slice(0, 2).map(f => `<div class="liveRow"><span class="livePic">${picHtml(f, 44)}<i></i></span><div><b>${esc(f.name)}</b><span>${esc(f.roomName || 'A world')}</span></div><button class="btn small primary" type="button" data-live="${esc(f.roomId)}">Join</button></div>`).join('') + (live.length > 2 ? `<p class="fine">+${live.length - 2} more friends focusing now</p>` : '');
+  ln.innerHTML = (live.length ? `<h2>${busy.length ? 'Focusing now' : 'Friends in their worlds'}</h2>` : '') + live.slice(0, 3).map(f => `<div class="liveRow${f.left ? '' : ' idle'}"><span class="livePic">${picHtml(f, 44)}<i></i></span><div><b>${esc(f.name)}</b><span>${esc(f.text)}</span></div><button class="btn small primary" type="button" data-live="${esc(f.roomId)}">Join</button></div>`).join('') + (live.length > 3 ? `<p class="fine">and ${live.length - 3} more under Friends</p>` : '');
   ln.querySelectorAll('[data-live]').forEach(b => b.onclick = () => { sound.start(); enterRoom(b.dataset.live); }); }
   if (!friends.length && !requests.length) { box.innerHTML = '<div class="empty"><b>Focus is easier together</b><p>Show a friend your code and have them scan it with their camera. Or tap someone’s name in a world to add them.</p><button class="btn primary" type="button" id="firstQr">Show my friend code</button></div>'; $('firstQr').onclick = openMyQR; return; }
   const wk = Date.now() - 7 * 86400000;
@@ -1978,7 +2013,7 @@ function renderFriends() {
     ${friends.sort((a, b) => b.online - a.online || (b.seen || 0) - (a.seen || 0)).map(f => {
       const quiet = !(f.online && f.roomId); // anyone not already in a world can get a ping
       const pinged = f.pinged && Date.now() - f.pinged < 3 * 3600000;
-      const status = f.online ? (f.roomName ? `Focusing in ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
+      const status = f.online ? (f.roomName ? `${f.focusing ? 'Focusing in' : 'In'} ${esc(f.roomName)}` : 'Online now') : f.seen ? `Last here ${ago(f.seen)}` : 'Away';
       return `<div class="friend${f.online ? ' on' : ''}">${picHtml(f, 44)}<div class="fInfo"><b>${esc(f.name)}</b><span class="fine">${status}, level ${f.level}</span></div>${f.online && f.roomId ? `<button class="btn small primary" data-join="${esc(f.roomId)}">Join</button>` : quiet ? `<button class="btn small pingBtn${pinged ? ' done' : ''}" data-ping="${esc(f.id)}" ${pinged ? 'disabled' : ''}>${pinged ? 'Pinged' : '👋 Ping'}</button>` : ''}</div>`;
     }).join('')}`;
   box.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => conn.friend('accept', b.dataset.acc));
@@ -2058,29 +2093,21 @@ function openTidy() {
 async function loadWorlds() {
   const box = $('worldsBox'); if (!box) return;
   const worlds = await conn.worlds();
-  const locked = !myStats.tutorial;
+  const locked = isNew();
   box.innerHTML = `<h2>Open to everyone</h2>
-    ${locked ? '<p class="fine lockNote">These open after the one-minute warm-up on Home.</p>' : ''}
+    ${locked ? '<p class="fine lockNote">These open after your first round. One minute is enough.</p>' : ''}
     <div class="scenes">${worlds.map(w => `<button type="button" class="scene w-${esc(w.theme)}" data-w="${esc(w.id)}" ${locked ? 'disabled' : ''}><span class="art">${w.online ? `<span class="mwLive">${w.focusing ? `${w.focusing} focusing` : `${w.online} here`}</span>` : ''}</span><b>${esc(w.name)}</b><small>${esc(w.blurb || (w.by ? `A world by ${w.by}` : 'A world from the community'))}</small></button>`).join('')}</div>`;
   box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => enterRoom(b.dataset.w));
 }
 
 // ------------------------------------------------------------ tutorial
 function renderTutorialBox() {
-  const box = $('tutorialBox');
-  if (myStats.tutorial) { box.innerHTML = ''; return; }
-  box.innerHTML = `<div class="tutCard"><b>Plant your first world</b><p>A one-minute warm-up: walk around, start a tiny round, and watch your garden grow. It unlocks community worlds.</p><button class="btn primary wide" id="tutStart">Start the tutorial</button></div>`;
-  $('tutStart').onclick = async () => {
-    sound.start();
-    try { const id = await conn.create({ name: 'Practice garden', theme: 'meadow', quick: true }); coach = { step: 0 }; await enterRoom(id); showCoach(); }
-    catch (e) { toast(e.message); }
-  };
+  const box = $('tutorialBox'); box.innerHTML = '';
 }
 const COACH = [
-  { text: 'This little one is you. Tap the ground to walk around.', until: 'move' },
-  { text: 'Say what you’re working on, then press Start. This warm-up round lasts just 1 minute.', until: 'start' },
-  { text: 'While you focus, your character tends the garden and the bloom in the middle opens. Tap the smile below to cheer.', until: 'react' },
-  { text: 'Lovely. Stay with it until the round ends to grow your first plant.', until: 'done' },
+  { text: 'This little one is you, and your first minute has started. Tap the ground to walk around.', until: 'move' },
+  { text: 'The big flower opens while you focus. Tap the smile below to cheer yourself on.', until: 'react' },
+  { text: 'Now just stay until the clock runs out. Something is waiting for you at the end.', until: 'done' },
 ];
 function showCoach() {
   if (!coach) return;
@@ -2108,7 +2135,7 @@ function endCoach(quiet) {
   myStats.tutorial = true;
   // back to normal round lengths for the next time
   if (state?.hostId === me) conn.act({ type: 'settings', settings: { focusMin: 25, shortMin: 5, longMin: 15, roundsBeforeLong: 4, autoNext: false } });
-  setTimeout(() => { milestone('🌍 Community worlds unlocked'); toast('Community worlds are open. Find Job Hunt HQ, Study Hall and Deep Work Den in the Worlds tab.', 'warm'); }, finished ? 4200 : 100);
+  if (finished) setTimeout(() => toast('Rounds here are 25 minutes from now on. Community worlds are open too, under Worlds.', 'warm', null, 6000), 9000);
 }
 
 function weekData() {
@@ -2203,6 +2230,13 @@ function openRename() {
   });
 }
 
+function openWeek(w) {
+  const g = w.week, host = state?.id === w.id && state.hostId === me && !state.official;
+  dialog(`<h2>This week’s goal</h2><p>Everyone’s focus in ${esc(w.name)} adds up. It starts over every Monday.</p>
+    <div class="nestBig"><b>${hoursMin(g.min)} of ${hoursMin(g.goal)}</b><p>${g.hit ? 'Goal reached 🌸' : `${hoursMin(Math.max(1, g.goal - g.min))} to go`}${g.won ? ` · reached ${g.won} time${g.won === 1 ? '' : 's'}` : ''}</p><span class="nestBar"><i style="width:${Math.min(100, g.min / g.goal * 100)}%"></i></span></div>
+    ${host ? `<div class="field">Goal for everyone here<div class="chips">${WEEK_GOALS.map(x => `<button type="button" class="chip" data-w="${x}" aria-pressed="${x === g.goal}">${hoursMin(x)}</button>`).join('')}</div></div>` : state?.id === w.id ? '<p class="fine">The host picks the goal.</p>' : w.mine ? '<p class="fine">Open the world to change the goal, under More.</p>' : ''}
+    <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => b.querySelectorAll('[data-w]').forEach(x => x.onclick = () => { const goal = +x.dataset.w; conn.act({ type: 'weekGoal', min: goal }); openWeek({ ...w, week: { ...g, goal, hit: g.min >= goal } }); }));
+}
 function openMenu() {
   const host = state.hostId === me && !state.official;
   const row = (id, icon, label, sub = '', extra = '') => `<button type="button" class="mRow" id="${id}" ${extra}><span class="mIc">${icon}</span><span class="mTx"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="mGo">›</span></button>`;
@@ -2211,6 +2245,7 @@ function openMenu() {
       ${host ? row('mRename', '✏️', 'Rename', 'Give it a name everyone sees') : ''}
       ${host ? row('mTimer', '⏱️', 'Timer', `${state.settings.focusMin} min focus · ${state.settings.shortMin} min break`) : ''}
       ${host ? row('mWorld', '🌍', 'Move to another world', 'Your garden comes along') : ''}
+      ${state.official ? '' : row('mWeek', '🗓️', 'This week’s goal', state.garden.week.hit ? 'Reached 🌸' : `${hoursMin(state.garden.week.min)} of ${hoursMin(state.garden.week.goal)} together`)}
       ${row('mUnlocks', '🌱', 'What grows next', 'Landmarks your focus unlocks')}
       ${row('mInvite', '💌', 'Invite friends', 'Send a friend a notification to join')}
       ${row('mCheer', '📣', 'Cheer everyone on')}
@@ -2231,6 +2266,7 @@ function openMenu() {
     on('mJourney', openJourney);
     on('mWorld', openWorlds);
     on('mTimer', openTimerSettings);
+    on('mWeek', () => openWeek({ id: state.id, name: state.name, week: state.garden.week, mine: state.hostId === me }));
     on('mRename', openRename);
     on('mCheer', () => { conn.act({ type: 'cheerAll' }); dlg.close(); });
     on('mPublic', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });

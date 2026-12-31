@@ -1,6 +1,6 @@
 // In-page stand-in for the server, with three pretend friends, so the app
 // can be tried without any backend. Same room rules as the real server.
-import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
+import { RoomCore, emptyStats, creditRound, dayKey, weekOf } from './room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL } from './progression.js';
 import { grantDrop, owned } from './loot.js';
 import { openNest, syncEggs, grantEgg, hatchEgg, eggNext, readyAt } from './eggs.js';
@@ -125,7 +125,7 @@ export class DemoConnection {
 
   tutorialDone() { if (this.user.stats.tutorial) return; this.user.stats.tutorial = true; const from = levelFromXp(this.user.stats.xp || 0); this.user.stats.xp = (this.user.stats.xp || 0) + 15; this.saveUser(); this.fire('stats', this.user.stats); this.fire('progress', { fromLevel: from, toLevel: levelFromXp(this.user.stats.xp), newBadges: [], unlocks: [], bonus: 15 }); }
   friend() {}
-  async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, avatar: f.avatar, level: f.level, week: [312, 185, 96][i], streak: [6, 3, 1][i], online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '' })), requests: [] }; }
+  async friends() { return { friends: FRIENDS.map((f, i) => ({ id: f.id, name: f.name, color: f.avatar.color, avatar: f.avatar, level: f.level, week: [312, 185, 96][i], streak: [6, 3, 1][i], online: i < 2, roomId: i < 2 ? 'studyhall' : '', roomName: i < 2 ? 'Study Hall' : '', focusing: i === 0, endsAt: Date.now() + 14 * 60000 })), requests: [] }; }
   async saveProfile(d) { const u = this.user; if (d.name) u.name = String(d.name).slice(0, 24); if (d.about != null) u.about = String(d.about).slice(0, 60); if (d.pic) u.pic = d.pic; if (d.privacy) u.privacy = d.privacy; u.friendCode = 'demo'; this.saveUser(); return u; }
   async deleteAccount() { this.signOut(); }
   async friendCode() { return { error: 'Friend codes work in the live app.' }; }
@@ -135,7 +135,7 @@ export class DemoConnection {
   async inviteFriend() { return { error: 'In the preview your friends are pretend.' }; }
   async linkCode() { throw new Error('Codes for other devices work in the real app, not this preview.'); }
   async redeem() { throw new Error('Codes for other devices work in the real app, not this preview.'); }
-  async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 }] : []; }
+  async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, week: d.garden ? weekOf(d.garden, Date.now()) : null, mine: true, online: 0 }] : []; }
   async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
   async enablePush() { throw new Error('Alerts work in the real app, not this preview.'); }
   async disablePush() {}
