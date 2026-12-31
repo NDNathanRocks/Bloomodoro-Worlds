@@ -39,6 +39,8 @@ the same timer, and their characters (and pets) tend a 3D garden that grows ever
   stretch, and bursts into full bloom with a petal storm and a beam of light when a round ends.
 - **A reward for every milestone:** each milestone unlocks something (Night owl brings Hoot the
   owl), and new things can be worn with one tap.
+- **Try before you earn:** tap any locked hat, pet, aura or trail to see it on your character, with
+  how to get it and the real odds, and pick one as your goal.
 - **Sound moods** made live in the browser: World sounds, Lo-fi cafe, Rainy cabin, Forest
   morning, Ocean night and Deep focus, with music volume and a fine-tune mixer.
 - **Lock screen timer:** while sound is on, the round shows on the phone's lock screen with a

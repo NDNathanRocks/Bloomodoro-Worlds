@@ -94,9 +94,12 @@ h1 { margin: 0; }
 .week i { align-self: end; background: color-mix(in srgb, var(--sage) 45%, var(--white)); border-radius: 10px 10px 4px 4px; min-height: 5px; }
 .week .today i { background: var(--sage); } .week .today { color: var(--ink); }
 .nextUp { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.nextUp div { background: var(--butter); border-radius: 22px; padding: 14px; } .nextUp b { display: block; font-weight: 700; } .nextUp small { color: var(--ink-2); font-size: 13.5px; }
-.nextUp div:nth-child(2) { background: var(--sage-tint); } .nextUp div:nth-child(3) { background: var(--sky); }
-@media (max-width: 520px) { .nextUp div:nth-child(3) { grid-column: 1 / -1; } }
+.nextUp > * { background: var(--butter); border-radius: 22px; padding: 14px; } .nextUp b { display: block; font-weight: 700; } .nextUp small { color: var(--ink-2); font-size: 13.5px; }
+.nextUp > :nth-child(2) { background: var(--sage-tint); } .nextUp > :nth-child(3) { background: var(--sky); }
+.nextUp button, .goalCard { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; align-content: start; } .nextUp button { display: block; } .nextUp button:active, .goalCard:active { transform: scale(.98); }
+.goalCard { display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 8px; padding: 14px; border-radius: 22px; background: var(--accent-tint); } .goalCard b, .goalCard small { display: block; } .goalCard small { color: var(--ink-2); font-size: 13.5px; }
+.goalIc { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--white); font-size: 24px; } .goalCard .lootIc { flex: none; }
+@media (max-width: 520px) { .nextUp > :nth-child(3) { grid-column: 1 / -1; } }
 .setList { background: var(--white); border-radius: 24px; padding: 4px 16px; }
 .setList .opt + .opt { border-top: 1px solid var(--line); }
 .lookPick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

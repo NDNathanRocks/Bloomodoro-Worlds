@@ -49,9 +49,14 @@ export const COSMETICS = {
     { id: 'headphones', label: 'Headphones', badge: 'tenhours' },
   ],
   color: [
-    { id: '#f2a65a', level: 1 }, { id: '#e8a0bf', level: 1 }, { id: '#9fd3c7', level: 1 }, { id: '#f6c177', level: 1 },
-    { id: '#a7c7e7', level: 1 }, { id: '#c3b1e1', level: 1 }, { id: '#8fcf6a', level: 1 }, { id: '#f5e6c8', level: 1 },
-    { id: '#ff8f7a', level: 3 }, { id: '#7c6a5c', level: 5 }, { id: '#6fb7c9', level: 7 }, { id: '#d65f73', level: 10 },
+    { id: '#ff6f91', label: 'Strawberry', level: 1 }, { id: '#ff8a66', label: 'Coral', level: 1 }, { id: '#ff9f38', label: 'Tangerine', level: 1 },
+    { id: '#ffc52e', label: 'Honey', level: 1 }, { id: '#ffe45c', label: 'Lemon', level: 1 }, { id: '#b4e04f', label: 'Lime', level: 1 },
+    { id: '#5fcf6e', label: 'Clover', level: 1 }, { id: '#7fe8bd', label: 'Mint', level: 1 }, { id: '#35c9c4', label: 'Lagoon', level: 1 },
+    { id: '#6cc6ff', label: 'Sky', level: 1 }, { id: '#5f8bff', label: 'Blueberry', level: 1 }, { id: '#a78bff', label: 'Lavender', level: 1 },
+    { id: '#8f5be8', label: 'Grape', level: 1 }, { id: '#e57fe8', label: 'Orchid', level: 1 }, { id: '#ffb8cf', label: 'Blush', level: 1 },
+    { id: '#ffeccb', label: 'Cream', level: 1 }, { id: '#b0774d', label: 'Cocoa', level: 1 }, { id: '#f7f7ff', label: 'Cloud', level: 1 },
+    { id: '#e8304f', label: 'Ruby', level: 3 }, { id: '#12b886', label: 'Emerald', level: 5 }, { id: '#3a4fae', label: 'Midnight', level: 7 },
+    { id: '#8496b5', label: 'Storm', level: 9 }, { id: '#96386b', label: 'Plum', level: 11 }, { id: '#ff3d9a', label: 'Dragonfruit', level: 14 },
   ],
   pet: [
     { id: 'none', label: 'No pet', level: 1 },
