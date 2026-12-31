@@ -9,7 +9,7 @@ import { worldName } from './names.js';
 import { picHtml, PIC_EMOJI, PIC_BG, qrCard, shareCanvas } from './social.js';
 import { GAMES, startGame } from './arcade.js';
 import { THEMES, LANDMARKS, cleanAvatar, dayKey, streak, emptyStats } from './room.js';
-import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rarityOdds, luckFor, dropChance, owned } from './loot.js';
+import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rarityOdds, luckFor, dropChance, itemChance, owned } from './loot.js';
 import { levelInfo, COSMETICS, BADGES, isUnlocked, unlockHint, xpFor, xpForLevel, rewardsFor, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, TAGS, questState, QUEST_XP, QUEST_BONUS } from './progression.js';
 
 const APP = 'Bloomodoro Worlds';
@@ -49,7 +49,7 @@ const REACT_GROUPS = [
 const THOUGHT_IDEAS = ['In the zone', 'Halfway there', 'Stuck, but trying', 'Need a coffee', 'Almost done!', 'Slow and steady today'];
 const EMOTES = [['wave', 'Wave', '👋', 'Say hi'], ['cheer', 'Cheer', '📣', 'Hype the room'], ['dance', 'Dance', '💃', 'Victory wiggle'], ['hug', 'Hug', '🤗', 'Hug whoever’s near'], ['water', 'Water', '🪴', 'Water the garden'], ['sleep', 'Nap', '😴', 'Snooze it off']];
 const MOODS = ['', '😊', '😌', '🔥', '😵‍💫', '🥱', '🤓', '🎧'];
-const ACCENTS = ['#6b4f3a', '#2f5d62', '#6d3b55', '#b4472c', '#3b4a7a', '#f2f2f2', '#5f9a45', '#2a211c'];
+const ACCENTS = ['#6b4f3a', '#2a211c', '#f2f2f2', '#e8304f', '#ff8a3c', '#ffc52e', '#4fb354', '#17a398', '#3f8cff', '#3b4a7a', '#8f5be8', '#ff7fb0'];
 const STARTER_COLORS = COSMETICS.color.filter(c => c.level === 1).map(c => c.id);
 
 const sound = new Sound();
@@ -384,6 +384,7 @@ function renderHome() {
   $('lens').querySelectorAll('button').forEach(b => b.onclick = () => { roundLen = +b.dataset.len; store.set('fg.len', roundLen); renderHome(); $('lens').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); });
   const today = myStats.days?.[dayKey()] || 0, goal = myStats.goal || 100, bed = flowerBed(today, goal, 25);
   $('bedBox').innerHTML = `<h2>Today${today >= goal ? ', goal reached' : ''} <small>${Math.round(today)} of ${goal} min</small></h2><div class="bed" role="img" aria-label="${bed.filter(x => x === 1).length} of ${bed.length} flowers open">${bed.map((g, i) => sprout(g, i)).join('')}</div>`;
+  if (state) return; // already in a world, which has its own picture (joining sends fresh stats while Home is still open)
   world.setTheme(w?.theme || 'meadow');
   world.setMembers([{ id: 'home', name, avatar: profile.avatar, online: true, status: 'here', level: lv.level, pos: [-1.5, 2.9] }], 'home');
   const mine = world.avatars?.get('home'); if (mine) { mine.manual = true; mine.target?.set(-1.5, 2.9); }
@@ -421,7 +422,7 @@ function setCharacter(on) {
 }
 function renderYou() {
   const lv = myLevel(), st = streak(myStats), wk = weekData(), max = Math.max(30, ...wk.map(w => w.min)), found = owned(myStats).length;
-  const nextItem = ['pet', 'hat', 'extra'].flatMap(k => COSMETICS[k].filter(c => c.level > lv.level)).sort((a, b) => a.level - b.level)[0];
+  const nextItem = ['pet', 'hat', 'extra'].flatMap(k => COSMETICS[k].filter(c => c.level > lv.level).map(c => ({ ...c, kind: k }))).sort((a, b) => a.level - b.level)[0], goal = wish();
   const badge = BADGES.find(b => !(myStats.badges || []).includes(b.id));
   const L = FOCUS_LEVELS.find(x => x[0] === focusLevel), look = BloomLook.choice();
   const row = (id, icon, label, value) => `<button type="button" class="opt" data-set="${id}"><i>${icon}</i><span>${label}</span><em>${esc(value)}</em></button>`;
@@ -431,13 +432,15 @@ function renderYou() {
     <h2>This week <small>${hoursMin(wk.reduce((a, w) => a + w.min, 0))}</small></h2>
     <div class="week">${wk.map(w => `<div class="${w.today ? 'today' : ''}"><i style="height:${Math.max(4, w.min / max * 100)}%" title="${Math.round(w.min)} min"></i>${esc(w.label)}</div>`).join('')}</div>
     <h2>Next to unlock</h2>
-    <div class="nextUp">${nextItem ? `<div><b>${esc(nextItem.label)}</b><small>Reach level ${nextItem.level}</small></div>` : ''}${badge ? `<div><b>${esc(badge.label)}</b><small>${esc(badge.text)}</small></div>` : ''}<div><b>${found} of ${LOOT.length} treasures</b><small>Longer rounds find rarer ones</small></div></div>
+    ${goal ? `<button type="button" class="goalCard" data-try="${goal.kind}:${esc(goal.id)}">${LOOT_BY_ID[goal.id] ? lootIcon(goal.item) : `<span class="goalIc"${goal.kind === 'color' ? ` style="background:${esc(goal.id)}"` : ''}>${ITEM_ICON[goal.kind]?.[goal.id] || ''}</span>`}<span><small>Your goal</small><b>${esc(goal.item.label)}</b><small>${esc(howTo(goal.kind, goal.item))}</small></span></button>` : ''}
+    <div class="nextUp">${nextItem ? `<button type="button" data-try="${nextItem.kind}:${nextItem.id}"><b>${esc(nextItem.label)}</b><small>Reach level ${nextItem.level}. Tap to preview</small></button>` : ''}${badge ? `<div><b>${esc(badge.label)}</b><small>${esc(badge.text)}</small></div>` : ''}<button type="button" data-try="aura:"><b>${found} of ${LOOT.length} treasures</b><small>See them all and pick a goal</small></button></div>
     <h2>Look</h2>
     <div class="lookPick" role="group" aria-label="Look">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match device']].map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}"><i></i>${l}</button>`).join('')}</div>
     <h2>Settings</h2>
     <div class="setList">${IN_APP ? row('live', '🌸', 'Lock screen flower', LIVE_STYLES.find(x => x[0] === liveStyle())[1]) : ''}${row('focus', L[1], 'Focus', L[2])}${row('sound', '🎵', 'Sound', sound.on ? SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'On' : 'Off')}${row('profile', '🪪', 'Name and picture', '')}${row('privacy', '🛡️', 'Privacy and safety', '')}${row('account', '🔑', 'Account', { google: 'Google', apple: 'Apple' }[conn.user.account] || 'Guest')}</div>`;
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
+  $('youBox').querySelectorAll('[data-try]').forEach(b => b.onclick = () => openAvatar(...b.dataset.try.split(':')));
   $('youBox').querySelectorAll('[data-look]').forEach(b => b.onclick = () => { BloomLook.set(b.dataset.look); $('youBox').querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
   $('youBox').querySelectorAll('[data-set]').forEach(b => b.onclick = () => b.dataset.set === 'live' ? openLiveStyle() : openSettings(b.dataset.set));
   setCharacter(true);
@@ -468,6 +471,7 @@ if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => 
 async function enterRoom(id) {
   try {
     world.quietNext = true;
+    me = conn.user?.id || null; // known before the first picture of the world arrives
     const r = await conn.join(id, { name: profile.name || conn.user?.name, avatar: profile.avatar });
     me = r.me;
     if (strict) conn.act({ type: 'strict', on: true });
@@ -486,7 +490,7 @@ async function enterRoom(id) {
     renderLevel();
     autoCalm();
   } catch (err) {
-    toast(err.message);
+    toast(err.message); state = null; me = null;
     if (conn.mode === 'live') history.replaceState(null, '', location.pathname);
     showWelcome();
   }
@@ -1416,10 +1420,10 @@ const ITEM_ICON = {
 
 // ---- collectibles ----
 const LOOT_SYMBOL = { stars: '🌟', sparks: '✨', bubbles: '🫧', flames: '🔥', rings: '💫', rainbow: '🌈', orbs: '✨' };
-function lootIcon(item, hidden = false) {
+function lootIcon(item) {
   const c = item.look.c, bg = c.length > 1 ? `conic-gradient(from 0deg, ${[...c, c[0]].join(',')})` : `radial-gradient(circle, #fff 0 18%, ${c[0]} 60%)`;
   const sym = item.look.fx === 'emoji' ? item.look.e : LOOT_SYMBOL[item.look.fx] || (item.kind === 'aura' ? '😇' : '💨');
-  return `<span class="lootIc${hidden ? ' hid' : ''}${item.kind === 'trail' ? ' trail' : ''}" style="--bg:${bg}"><i>${hidden ? '?' : sym}</i></span>`;
+  return `<span class="lootIc${item.kind === 'trail' ? ' trail' : ''}" style="--bg:${bg}"><i>${sym}</i></span>`;
 }
 function oddsHtml() {
   const rows = [15, 25, 50, 90].map(m => { const o = rarityOdds(luckFor({ minutes: m })), ch = dropChance(m);
@@ -1433,13 +1437,14 @@ const dropQueue = [];
 function showDrop(drop, then) {
   if (document.getElementById('dropFx')) return dropQueue.push([drop, then]);
   const item = LOOT_BY_ID[drop.id]; if (!item) return then?.();
-  const r = RARITY[drop.rarity], tier = RARITY_ORDER.indexOf(drop.rarity);
+  const r = RARITY[drop.rarity], tier = RARITY_ORDER.indexOf(drop.rarity), wanted = store.get('fg.wish') === `${item.kind}:${item.id}`;
+  if (wanted) store.set('fg.wish', '');
   const el = document.createElement('div'); el.id = 'dropFx'; el.className = 'dropFx'; el.style.setProperty('--rc', r.color);
   el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', `You found ${item.label}`);
   el.innerHTML = `<div class="dfRays"></div><div class="dfCap t${tier}"><span></span></div>
     <div class="dfCard"><div class="dfRar">${r.label}</div>${lootIcon(item)}<h2>${esc(item.label)}</h2>
       <p>${item.kind === 'aura' ? 'Aura' : 'Trail'}${item.world ? ` · only found in ${esc(THEME_INFO[item.world]?.label || '')}` : ''}</p>
-      <div class="dfTag">${drop.dup ? `Repeat · +${drop.xp} XP` : 'New for your collection'}</div>
+      <div class="dfTag">${drop.dup ? `Repeat · +${drop.xp} XP` : wanted ? '★ The one you wanted!' : 'New for your collection'}</div>
       <div class="dfBtns">${drop.dup ? '' : '<button type="button" class="btn primary" id="dfWear">Wear it</button>'}<button type="button" class="btn${drop.dup ? ' primary' : ''}" id="dfOk">${drop.dup ? 'Nice' : 'Later'}</button></div></div>`;
   document.body.appendChild(el);
   const shakes = 2 + Math.min(3, tier);
@@ -1447,7 +1452,7 @@ function showDrop(drop, then) {
   for (let i = 0; i < shakes; i++) setTimeout(() => { sound.pop(); el.querySelector('.dfCap').style.setProperty('--glow', (i + 1) / shakes); }, 380 * i + 200);
   setTimeout(() => {
     el.classList.add('open'); sound.done(); buzz(tier >= 3 ? 'success' : 'medium', tier >= 3 ? [60, 40, 120] : 50);
-    if (tier >= 2) confetti(tier >= 3 ? 220 : 90);
+    if (tier >= 2 || wanted) confetti(tier >= 3 || wanted ? 220 : 90);
   }, 380 * shakes + 350);
   const close = () => { el.classList.add('out'); setTimeout(() => { el.remove(); then?.(); const next = dropQueue.shift(); if (next) setTimeout(() => showDrop(...next), 400); }, 300); };
   el.querySelector('#dfOk').onclick = close;
@@ -1458,19 +1463,35 @@ function showDrop(drop, then) {
   });
 }
 
+// Something you've picked to work toward. It's only a reminder: it never changes the odds.
+const itemOf = (kind, id) => LOOT_BY_ID[id] || COSMETICS[kind]?.find(c => c.id === id);
+const hasItem = (kind, id) => LOOT_BY_ID[id] ? owned(myStats).includes(id) : isUnlocked(kind, id, myLevel().level, myStats.badges || []);
+function wish() {
+  const [kind, id] = (store.get('fg.wish') || '').split(':'), item = itemOf(kind, id);
+  return item && !hasItem(kind, id) ? { kind, id, item } : null;
+}
+const oneIn = p => p >= 0.095 ? `1 in ${Math.round(1 / p)}` : `1 in ${Math.round(1 / p / 5) * 5}`;
+// How to get it, in one or two short lines.
+function howTo(kind, item) {
+  if (item.rarity) return `${RARITY[item.rarity].label} drop${item.world ? `, only in ${THEME_INFO[item.world]?.label}` : ''}. About ${oneIn(itemChance(item, 25))} rounds of 25 min, or ${oneIn(itemChance(item, 50))} of 50 min.`;
+  if (item.badge) return `${BADGES.find(b => b.id === item.badge)?.text || 'Earn a milestone'}.`;
+  return `Reach level ${item.level}. ${Math.max(0, Math.ceil(xpForLevel(item.level) - (myStats.xp || 0)))} XP to go.`;
+}
+
 const SHAPES = [['round', 'Round', '🫧'], ['tall', 'Tall', '🥚'], ['tiny', 'Tiny', '🫘'], ['chonky', 'Chonky', '🍙'], ['bear', 'Bear', '🐻'], ['kitty', 'Kitty', '🐱'], ['bunbun', 'Bunny', '🐰'], ['dino', 'Dino', '🦖'], ['dragon', 'Dragon', '🐲'], ['sprout', 'Sprout', '🌱']];
 const FACES = [['happy', 'Happy', '◡'], ['sleepy', 'Sleepy', '‿'], ['wink', 'Wink', ';)'], ['cat', 'Whiskers', 'ω']];
 let avTab = 'look';
-function openAvatar(tab) {
-  if (tab) avTab = tab;
+function openAvatar(tab, tryId) {
+  if (tab) avTab = tab === 'color' ? 'look' : tab;
   const a = { ...profile.avatar };
+  let trying = null; // a locked item you're only looking at: it's never saved
   let name = profile.name || conn.user?.name || '';
   const lv = myLevel().level, badges = myStats.badges || [], xp = myStats.xp || 0;
   const lockText = c => c.badge ? (BADGES.find(b => b.id === c.badge)?.text || 'Earn a milestone') : `Level ${c.level} · ${Math.max(0, xpForLevel(c.level) - xp)} XP to go`;
   const tile = (kind, c) => {
     const open = isUnlocked(kind, c.id, lv, badges), on = a[kind] === c.id;
     const pct = !open && !c.badge ? Math.min(100, Math.round(xp / xpForLevel(c.level) * 100)) : 0;
-    return `<button type="button" class="tile${on ? ' on' : ''}${open ? '' : ' locked'}" data-k="${kind}" data-v="${c.id}" ${open ? '' : 'aria-disabled="true"'}>
+    return `<button type="button" class="tile${on ? ' on' : ''}${open ? '' : ' locked'}" data-k="${kind}" data-v="${c.id}" ${open ? '' : `data-locked aria-label="Preview ${esc(c.label)}, locked. ${esc(lockText(c))}"`}>
       <span class="tIcon">${ITEM_ICON[kind]?.[c.id] || '✿'}</span><span class="tName">${esc(c.id === 'none' ? 'None' : c.label)}</span>
       ${open ? (c.level > 1 || c.badge ? '<span class="tNew">Unlocked</span>' : '') : `<span class="tLock">${ICONS.lock}${esc(lockText(c))}</span>${pct ? `<span class="tProg"><i style="width:${pct}%"></i></span>` : ''}`}</button>`;
   };
@@ -1481,44 +1502,62 @@ function openAvatar(tab) {
     const list = LOOT.filter(x => x.kind === kind).sort((x, y) => RARITY_ORDER.indexOf(x.rarity) - RARITY_ORDER.indexOf(y.rarity) || (x.world ? 1 : 0) - (y.world ? 1 : 0));
     const none = `<button type="button" class="tile${!a[kind] || a[kind] === 'none' ? ' on' : ''}" data-k="${kind}" data-v="none"><span class="tIcon">○</span><span class="tName">None</span></button>`;
     const n = (myStats.loot?.items || {});
-    return `<p class="tabHint">${kind === 'aura' ? 'Auras glow around you.' : 'Trails follow your steps.'} They drop at random after focus rounds, and longer rounds find rarer ones. <b>${have(kind)} of ${list.length}</b> found.</p>
+    return `<p class="tabHint">${kind === 'aura' ? 'Auras glow around you.' : 'Trails follow your steps.'} They drop at random after focus rounds, and longer rounds find rarer ones. <b>${have(kind)} of ${list.length}</b> found. Tap any of them to see it on you.</p>
       ${oddsHtml()}
       <div class="tiles">${none}${list.map(x => { const got = mine.includes(x.id), on = a[kind] === x.id, r = RARITY[x.rarity];
-        return `<button type="button" class="tile loot${on ? ' on' : ''}${got ? '' : ' locked'}" style="--rc:${r.color}" data-k="${kind}" data-v="${x.id}" ${got ? '' : 'aria-disabled="true"'}>
-          ${lootIcon(x, !got)}<span class="tName">${got ? esc(x.label) : '???'}</span><span class="tRar">${r.label}${got && n[x.id] > 1 ? ` · ×${n[x.id]}` : ''}</span>
+        return `<button type="button" class="tile loot${on ? ' on' : ''}${got ? '' : ' locked'}" style="--rc:${r.color}" data-k="${kind}" data-v="${x.id}" ${got ? '' : `data-locked aria-label="Preview ${esc(x.label)}, ${r.label}, not found yet"`}>
+          ${lootIcon(x)}<span class="tName">${esc(x.label)}</span><span class="tRar">${r.label}${got && n[x.id] > 1 ? ` · ×${n[x.id]}` : ''}</span>
           ${x.world ? `<span class="tWorld">Only in ${esc(THEME_INFO[x.world]?.label || x.world)}</span>` : ''}</button>`; }).join('')}</div>`;
   };
+  // A color from before the new set stays yours to keep.
+  const colors = COSMETICS.color.some(c => c.id === a.color) ? COSMETICS.color : [{ id: a.color, label: 'Your color', mine: true }, ...COSMETICS.color];
   const body = () => avTab === 'look' ? `
       <label class="field">Name<input id="avName" maxlength="24" value="${esc(name)}" autocomplete="nickname"></label>
-      <div class="field">Colour<div class="swatches">${COSMETICS.color.map(c => { const open = isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'aria-disabled="true"'} aria-label="${open ? 'Colour' : 'Unlocks at level ' + c.level}" title="${open ? '' : 'Level ' + c.level}"></button>`; }).join('')}</div></div>
-      <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim colour"></button>`).join('')}</div></div>
+      <div class="field">Color<div class="swatches">${colors.map(c => { const open = c.mine || isUnlocked('color', c.id, lv); return `<button type="button" class="sw${open ? '' : ' locked'}" data-k="color" data-v="${c.id}" style="background:${c.id}" aria-pressed="${c.id === a.color}" ${open ? '' : 'data-locked'} aria-label="${esc(c.label)}${open ? '' : `, opens at level ${c.level}`}" title="${esc(c.label)}${open ? '' : `, level ${c.level}`}">${open ? '' : ICONS.lock}</button>`; }).join('')}</div></div>
+      <div class="field">Trim<div class="swatches">${ACCENTS.map(c => `<button type="button" class="sw" data-k="accent" data-v="${c}" style="background:${c}" aria-pressed="${c === a.accent}" aria-label="Trim color"></button>`).join('')}</div></div>
       <div class="field">Body<div class="seg bodies">${SHAPES.map(([k, l, i]) => `<button type="button" data-k="shape" data-v="${k}" aria-pressed="${k === a.shape}"><span>${i}</span>${l}</button>`).join('')}</div></div>
       <div class="field">Face<div class="seg">${FACES.map(([k, l, i]) => `<button type="button" data-k="face" data-v="${k}" aria-pressed="${k === a.face}"><span>${i}</span>${l}</button>`).join('')}</div></div>`
     : avTab === 'aura' || avTab === 'trail' ? lootBody(avTab)
-    : `<p class="tabHint">${avTab === 'pet' ? 'Pets follow you around the garden and curl up while you focus.' : avTab === 'hat' ? 'Tap to try one on. Locked ones show how to earn them.' : 'Little extras for your character.'}</p><div class="tiles">${COSMETICS[avTab].map(c => tile(avTab, c)).join('')}</div>`;
+    : `<p class="tabHint">${avTab === 'pet' ? 'Pets follow you around the garden and curl up while you focus. Tap any of them to meet them.' : avTab === 'hat' ? 'Tap any hat to see it on you, even locked ones.' : 'Tap any of them to see it on you, even locked ones.'}</p><div class="tiles">${COSMETICS[avTab].map(c => tile(avTab, c)).join('')}</div>`;
   dialog(`<div class="avEditor">
     <div class="avTop"><div class="preview"><canvas id="pv"></canvas></div>
+      <div class="tryBar" id="tryBar" role="status" hidden></div>
       <div class="avBar"><button type="button" class="icon round" id="avShuffle" aria-label="Surprise me" title="Surprise me">${ICONS.shuffle}</button>
       <div class="avTabs" role="tablist">${tabs.map(([k, l, n]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === avTab}">${l}${n ? `<small>${n}</small>` : ''}</button>`).join('')}</div></div></div>
     <div class="avBody" id="avBody">${body()}</div>
     <div class="dlgFoot avFoot"><button class="btn" value="no">Cancel</button><button class="btn primary" type="button" id="saveAv">Save</button></div></div>`, b => {
     try { preview = new AvatarPreview(b.querySelector('#pv')); preview.set(a); } catch { b.querySelector('.preview').hidden = true; }
+    const bar = b.querySelector('#tryBar');
+    const mark = () => b.querySelectorAll('#avBody [data-k]').forEach(x => x.classList.toggle('trying', !!trying && x.dataset.k === trying.kind && x.dataset.v === trying.id));
+    const endTry = () => { if (!trying) return; trying = null; bar.hidden = true; mark(); preview?.set(a); };
+    const tryOn = (kind, id) => {
+      const item = itemOf(kind, id); if (!item) return;
+      trying = { kind, id }; mark(); buzz('light', 15);
+      preview?.set({ ...a, [kind]: id }); preview?.wave();
+      const w = wish(), on = w?.kind === kind && w.id === id;
+      bar.innerHTML = `<div><b>${esc(item.label)}</b><small>${esc(howTo(kind, item))}</small></div><button type="button" class="btn small${on ? '' : ' accent'}" aria-pressed="${on}">${on ? '★ Your goal' : '☆ Make it my goal'}</button>`;
+      bar.hidden = false;
+      bar.querySelector('button').onclick = () => { store.set('fg.wish', on ? '' : `${kind}:${id}`); if (!on) toast(`${item.label} is your goal. You’ll see it under You.`, 'warm'); tryOn(kind, id); };
+    };
     const wire = () => {
       b.querySelector('#avName')?.addEventListener('input', e => (name = e.target.value));
       b.querySelectorAll('#avBody [data-k]').forEach(el => el.onclick = () => {
-        if (el.getAttribute('aria-disabled') === 'true') { el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope'); const it = LOOT_BY_ID[el.dataset.v]; if (it) toast(it.world ? `A ${RARITY[it.rarity].label} drop that only turns up after rounds in ${THEME_INFO[it.world]?.label}.` : `A ${RARITY[it.rarity].label} drop. Longer rounds make it likelier.`); return; }
+        if (el.dataset.locked !== undefined) return tryOn(el.dataset.k, el.dataset.v);
+        endTry();
         a[el.dataset.k] = el.dataset.v;
         b.querySelectorAll(`#avBody [data-k="${el.dataset.k}"]`).forEach(x => { x.setAttribute('aria-pressed', x === el); x.classList.toggle('on', x === el); });
         preview?.set(a); preview?.wave();
       });
     };
     wire();
+    if (tryId) { tryOn(tab, tryId); requestAnimationFrame(() => b.querySelector('#avBody .trying')?.scrollIntoView({ block: 'center' })); }
     b.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => {
-      avTab = t.dataset.tab;
+      endTry(); avTab = t.dataset.tab;
       b.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === t));
       b.querySelector('#avBody').innerHTML = body(); wire();
     });
     b.querySelector('#avShuffle').onclick = () => {
+      endTry();
       const pick = (kind, list) => { const ok = list.filter(c => isUnlocked(kind, c.id, lv, badges)); return ok[Math.floor(Math.random() * ok.length)]?.id; };
       for (const k of ['hat', 'extra', 'pet', 'color']) { const v = pick(k, COSMETICS[k]); if (v) a[k] = v; }
       a.accent = ACCENTS[Math.floor(Math.random() * ACCENTS.length)];
@@ -1757,7 +1796,7 @@ function watchForUpdates() {
 }
 
 // ------------------------------------------------------- what's new, once per update
-const NEWS_ID = 'n8';
+const NEWS_ID = 'n9';
 function maybeShowNews() {
   // only for people who have already played, so first-timers just see the tutorial
   if (store.get('fg.news') === NEWS_ID || !(myStats.sessions > 0)) { store.set('fg.news', NEWS_ID); return; }
@@ -1766,6 +1805,8 @@ function maybeShowNews() {
     store.set('fg.news', NEWS_ID);
     dialog(`<h2>New in Bloomodoro 🌸</h2>
       <ul class="news">
+        <li><span>👒</span><div><b>Try before you earn</b>Tap any locked hat, pet, aura or trail to see it on you, and pick one as your goal.</div></li>
+        <li><span>🎨</span><div><b>Brighter colors</b>24 new colors for your character, under You.</div></li>
         <li><span>🏡</span><div><b>A calmer Home</b>One button starts a round in your last world. Worlds, friends and you each have their own tab.</div></li>
         <li><span>☁️</span><div><b>Focus offline</b>No signal? Keep going. Your rounds are saved and counted when you’re back.</div></li>
         <li><span>🌙</span><div><b>Light or dark</b>Pick a look under You.</div></li>

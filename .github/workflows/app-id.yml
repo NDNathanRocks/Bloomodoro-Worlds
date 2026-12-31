@@ -5,6 +5,11 @@ on:
     branches: [ios-foundation]
     paths: ['.github/workflows/app-id.yml', 'scripts/app-store.mjs']
   workflow_dispatch:
+    inputs:
+      link:
+        description: Make the public TestFlight link and send the newest build to Apple's review
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -22,4 +27,4 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds && node scripts/app-store.mjs testers
+        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds && node scripts/app-store.mjs testers ${{ inputs.link && '&& node scripts/app-store.mjs link' || '' }}

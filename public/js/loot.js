@@ -77,6 +77,17 @@ export function rarityOdds(luck) {
   return Object.fromEntries(Object.entries(w).map(([k, v]) => [k, v / sum]));
 }
 
+// How likely one finished round is to bring exactly this piece, on your own and with no
+// extra luck. Has to match rollDrop below.
+export function itemChance(item, minutes, theme = item.world || 'meadow') {
+  if (item.world && item.world !== theme) return 0;
+  const own = RARITY_ORDER.indexOf(item.rarity) >= 2 ? LOOT.filter(x => x.world === theme && x.rarity === item.rarity).length : 0;
+  const pool = item.world ? own : LOOT.filter(x => !x.world && x.rarity === item.rarity).length;
+  const share = item.world ? WORLD_SHARE : own ? 1 - WORLD_SHARE : 1;
+  return dropChance(minutes) * rarityOdds(luckFor({ minutes }))[item.rarity] * share / pool;
+}
+const WORLD_SHARE = 0.4; // of the Epic and better drops, where a world has its own
+
 export const PITY = 12; // drops in a row without Epic or better before one is guaranteed
 
 // Roll a drop. rng returns 0..1. loot is the player's { items, pity, drops }.
@@ -93,7 +104,7 @@ export function rollDrop(rng, { minutes, groupSize = 1, strict = false, theme = 
   // epic and better: sometimes this world's own piece
   const worldPool = LOOT.filter(x => x.world === theme && x.rarity === rarity);
   let pool = LOOT.filter(x => !x.world && x.rarity === rarity);
-  if (worldPool.length && (RARITY_ORDER.indexOf(rarity) >= 2) && rng() < 0.4) pool = worldPool;
+  if (worldPool.length && (RARITY_ORDER.indexOf(rarity) >= 2) && rng() < WORLD_SHARE) pool = worldPool;
   const item = pool[Math.floor(rng() * pool.length)];
   const dup = !!loot.items?.[item.id];
   return { id: item.id, rarity, dup, xp: dup ? RARITY[rarity].dupXp : 0 };

@@ -843,7 +843,9 @@ export class World {
     // rebuild everything that takes theme colours
     for (const [id, l] of this.landmarks) { this.scene.remove(l); }
     this.landmarks.clear();
+    const quiet = this.quietNext; // that was meant for the garden that comes next
     this.setGarden(this.lastGarden || { plants: [], totalMin: 0 }, true);
+    this.quietNext = quiet;
   }
 
   decorate(name, th) {
@@ -1450,7 +1452,7 @@ export class AvatarPreview {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(30, 2, 0.1, 50);
-    this.target = new THREE.Vector3(0, 0.82, 0);
+    this.target = new THREE.Vector3(0, 1.02, 0);
     this.scene.add(new THREE.HemisphereLight('#fff3e0', '#c9a089', 1.6));
     const d = new THREE.DirectionalLight('#ffffff', 1.6); d.position.set(2, 4, 3); this.scene.add(d);
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.1, 0.16, 32), M('#9cc57a')); base.position.y = -0.08; this.scene.add(base);
@@ -1463,7 +1465,7 @@ export class AvatarPreview {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
       // keep the whole character (and pet) in view: back the camera off on narrow frames
-      const fov = THREE.MathUtils.degToRad(this.camera.fov), needH = 2.1, needW = 2.6;
+      const fov = THREE.MathUtils.degToRad(this.camera.fov), needH = 2.75, needW = 2.6; // room above for hats and a jump
       const dist = Math.max(needH / 2 / Math.tan(fov / 2), needW / 2 / (Math.tan(fov / 2) * this.camera.aspect)) + 1.2;
       this.camera.position.set(0, this.target.y + 0.4, dist);
       this.camera.lookAt(this.target);

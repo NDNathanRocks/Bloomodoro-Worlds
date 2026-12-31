@@ -1,7 +1,7 @@
 // Collectibles: drop odds, rarity, world-only pieces, pity and repeats.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rollDrop, applyDrop, grantDrop, dropChance, rarityOdds, luckFor, owned, PITY } from '../public/js/loot.js';
+import { LOOT, LOOT_BY_ID, RARITY, RARITY_ORDER, rollDrop, applyDrop, grantDrop, dropChance, itemChance, rarityOdds, luckFor, owned, PITY } from '../public/js/loot.js';
 import { cleanAvatar, THEMES } from '../public/js/room.js';
 
 // a small seeded random so the tests are repeatable
@@ -63,4 +63,17 @@ test('the first drop is a sure thing, and only owned pieces can be worn', () => 
   assert.equal(cleanAvatar({ [kind]: other.id }, 1, [], mine)[kind], 'none');
   assert.equal(cleanAvatar({ aura: 'not-real' }).aura, 'none');
   assert.equal(cleanAvatar({ aura: 't_rainbow' }).aura, 'none', 'a trail is not an aura');
+});
+
+test('the chance shown for an item is what the drops really do', () => {
+  // A fixed sequence, so this can't fail by bad luck.
+  let s = 7; const rng = () => ((s = (s * 48271) % 2147483647) / 2147483647);
+  const N = 200000, got = {};
+  // pity is left out on purpose: it only ever makes good drops likelier
+  for (let i = 0; i < N; i++) { const d = rollDrop(rng, { minutes: 50, theme: 'frost', loot: { drops: 1, pity: 0 } }); if (d) got[d.id] = (got[d.id] || 0) + 1; }
+  for (const id of ['a_glow', 'a_firefly', 'a_star', 'a_sun', 'a_prism', 'w_frost_a', 'w_frost_t']) {
+    const want = itemChance(LOOT_BY_ID[id], 50, 'frost'), is = (got[id] || 0) / N;
+    assert.ok(Math.abs(is - want) < want * 0.1 + 0.0005, `${id}: shown ${want.toFixed(4)}, really ${is.toFixed(4)}`);
+  }
+  assert.equal(itemChance(LOOT_BY_ID.w_frost_a, 50, 'meadow'), 0);
 });

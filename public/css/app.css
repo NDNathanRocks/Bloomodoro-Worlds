@@ -352,7 +352,8 @@ dialog::backdrop { background: rgb(40 20 52 / .38); backdrop-filter: blur(4px); 
 .sw { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--line-2); cursor: pointer; transition: transform .2s var(--spring); }
 .sw:hover { transform: scale(1.08); }
 .sw[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent); }
-.sw.locked { position: relative; filter: saturate(.25); opacity: .5; cursor: not-allowed; }
+.sw { display: grid; place-items: center; padding: 0; } .sw svg { width: 14px; height: 14px; padding: 2px; box-sizing: content-box; border-radius: 50%; background: rgb(255 255 255 / .85); color: #34203f; }
+.sw.trying { box-shadow: 0 0 0 2px var(--honey); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border: 1px solid var(--line-2); border-radius: 999px; padding: 7px 13px; background: var(--white); font: 550 13.5px var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); cursor: pointer; min-height: 36px; transition: background .2s, border-color .2s; }
 .chip:hover { border-color: rgb(var(--ink-rgb) / .3); }
@@ -550,14 +551,15 @@ body.flat #flatBloom { --open: 0.05; display: block; position: absolute; left: 5
 .tIcon { font-size: 30px; line-height: 1.2; }
 .tName { font: 580 12.5px/1.25 var(--sans); color: var(--ink); }
 .tNew { font-size: 10.5px; color: var(--leaf-ink); font-weight: 600; }
-.tile.locked { background: transparent; border-style: dashed; cursor: default; }
-.tile.locked .tIcon { filter: grayscale(1); opacity: .45; }
-.tile.locked .tName { color: var(--soft); }
+.tile.locked { background: transparent; border-style: dashed; }
+.tile.locked .tIcon, .tile.locked .lootIc { opacity: .8; }
+.tile.trying, .tile.loot.trying { border: 1px solid var(--honey); box-shadow: 0 0 0 2px var(--butter); background: var(--butter); }
+.tryBar { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 9px 9px 9px 14px; border-radius: 16px; background: var(--butter); text-align: left; animation: ldRise .3s var(--ease) both; } .tryBar[hidden] { display: none; }
+.tryBar div { flex: 1; min-width: 0; } .tryBar b { display: block; font-size: 15px; } .tryBar small { display: block; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); } .tryBar .btn { flex: none; }
 .tLock { display: inline-flex; gap: 3px; align-items: flex-start; font-size: 10.5px; line-height: 1.3; color: var(--soft); }
 .tLock svg { width: 10px; height: 10px; flex: none; margin-top: 2px; }
 .tProg { width: 70%; height: 3px; border-radius: 3px; background: rgb(var(--ink-rgb) / .08); overflow: hidden; margin-top: 2px; }
 .tProg i { display: block; height: 100%; background: var(--honey); }
-.tile.nope, .sw.nope { animation: shake .4s; }
 .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
 .seg button { border: 1px solid var(--line-2); background: var(--white); border-radius: 14px; padding: 8px 4px; display: grid; justify-items: center; gap: 2px; font: 550 12.5px var(--sans); text-transform: none; letter-spacing: 0; color: var(--ink); cursor: pointer; }
 .seg button span { font-size: 17px; color: var(--ink-2); }
@@ -839,10 +841,8 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 .lootIc { width: 44px; height: 44px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; box-shadow: 0 0 0 3px var(--white), 0 0 14px var(--rc, #ccc); font-size: 22px; line-height: 1; }
 .lootIc.trail { border-radius: 14px; }
 .lootIc i { font-style: normal; filter: drop-shadow(0 1px 1px rgba(0,0,0,.2)); }
-.lootIc.hid { background: var(--paper-2); box-shadow: 0 0 0 3px var(--white); color: var(--soft); font-weight: 800; }
 .tile.loot { border-color: color-mix(in srgb, var(--rc) 45%, var(--line-2)); }
 .tile.loot.on { border-color: var(--rc); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rc) 40%, transparent); }
-.tile.loot.locked { opacity: .78; }
 .tRar { font-size: 11px; font-weight: 700; color: color-mix(in srgb, var(--rc) 55%, var(--ink)); letter-spacing: .02em; }
 .tWorld { font-size: 10.5px; color: var(--ink-2, #7a6c60); line-height: 1.2; }
 .odds { margin: 0 0 10px; font-size: 13px; }
@@ -872,6 +872,5 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 .avTabs { overflow-x: auto; scrollbar-width: none; }
 .avTabs::-webkit-scrollbar { display: none; }
 @media (max-width: 440px) { .avTabs button { font-size: 11.5px; padding: 7px 2px; flex-direction: column; gap: 0; } }
-.tile.loot.locked .lootIc.hid { background: color-mix(in srgb, var(--rc) 16%, var(--paper-2)); color: color-mix(in srgb, var(--rc) 60%, var(--ink-2)); }
 .tile.loot.locked .tRar { opacity: .85; }
 .menuList a.btn { text-decoration: none; }

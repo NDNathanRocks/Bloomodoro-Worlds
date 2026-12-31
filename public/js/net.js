@@ -221,6 +221,7 @@ class LiveConnection extends Emitter {
     this.roomId = roomId; this.profile = profile;
     const r = await this.ask('join', { roomId, ...profile, tz: new Date().getTimezoneOffset() });
     if (!r || r.error) { if (this.roomId === roomId) this.roomId = null; throw new Error(r?.error || 'Couldn’t open that world. Please try again.'); }
+    this.roomId = r.state.id;
     this.gotState(r.state, true);
     this.gotStats(r.stats);
     return r;
@@ -229,6 +230,7 @@ class LiveConnection extends Emitter {
   gotStats(st) { if (this.user) this.setUser({ ...this.user, stats: st }); this.fire('stats', st); }
   // Keep a copy of your own world now and then, so it's there when you're offline.
   gotState(st, now = false) {
+    if (st.id !== this.roomId) return; // a last word from a world you've already left
     const mark = [st.id, st.name, st.theme, st.garden?.sessions, st.settings?.focusMin].join('|');
     if (now || mark !== this.kept) { this.kept = mark; rememberRoom(store, st, this.user?.id); }
     this.fire('state', st);
