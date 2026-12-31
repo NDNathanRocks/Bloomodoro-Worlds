@@ -5,6 +5,7 @@ import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
 import { levelFromXp } from './progression.js';
 import { owned } from './loot.js';
 import { moderate } from './moderation.js';
+import { hasNative } from './native.js';
 
 const ME = 'fg.me', ROOMS = 'fg.offRooms', QUEUE = 'fg.offQueue';
 const NEEDS_NET = 'You’re offline. This works again once you’re connected.';
@@ -23,6 +24,13 @@ export function rememberRoom(store, s, me) {
 }
 export function forgetAll(store) { for (const k of [ME, ROOMS, QUEUE]) store.del(k); }
 export const waiting = store => read(store, QUEUE, []);
+// What to tell a world about you when you come back to it, kept up to date as you change it.
+export function keepProfile(p, msg) {
+  if (msg.type === 'avatar') return { ...p, avatar: msg.avatar, name: msg.name || p?.name };
+  if (msg.type === 'strict') return { ...p, strict: !!msg.on };
+  if (msg.type === 'tag') return { ...p, tag: msg.tag };
+  return p;
+}
 // Worlds planted offline don't exist on the server yet: they get planted there first.
 export async function sendRounds(store, conn) {
   const rounds = waiting(store); if (!rounds.length) return null;
@@ -46,6 +54,7 @@ export class OfflineConnection {
     this.on = em.on.bind(em); this.fire = em.fire.bind(em);
     this.store = store; this.mode = 'offline'; this.config = { live: false };
     this.user = null; this.room = null; this.timers = [];
+    this.inApp = hasNative(); this.hold = false;
   }
   serverNow() { return Date.now(); }
   save() { rememberMe(this.store, this.user); }
@@ -88,13 +97,21 @@ export class OfflineConnection {
     r.on((type, data) => {
       if (type === 'state') { this.saveRoom(r); this.fire('state', data); }
       else if (type === 'fx' || type === 'move') this.fire(type, data);
+      else if (type === 'broke' && data.id === u.id) this.broke(r);
       else if (type === 'focusDone' && data.members.includes(u.id)) this.finished(r, data);
     });
-    r.join({ id: u.id, name: u.name, avatar: u.avatar, pic: u.pic, picture: u.picture, about: u.about, todayMin: u.stats.days[dayKey()] || 0, level: levelFromXp(u.stats.xp || 0), badges: u.stats.badges, owned: owned(u.stats) });
+    r.join({ id: u.id, name: u.name, avatar: u.avatar, pic: u.pic, picture: u.picture, about: u.about, todayMin: u.stats.days[dayKey()] || 0, level: levelFromXp(u.stats.xp || 0), badges: u.stats.badges, owned: owned(u.stats), strict: typeof profile?.strict === 'boolean' ? profile.strict : undefined, locked: profile?.locked === true });
+    if (profile?.tag != null) r.act(u.id, { type: 'tag', tag: profile.tag });
+    this.hold = false;
     this.save();
     this.fire('link', 'online');
-    this.timers.push(setInterval(() => r.tick(), 500), setInterval(() => r.phase === 'focus' && this.saveRoom(r), 20000));
+    this.timers.push(setInterval(() => this.hold || r.tick(), 500), setInterval(() => r.phase === 'focus' && this.saveRoom(r), 20000));
     return { state: r.snapshot(), stats: u.stats, me: u.id };
+  }
+  // A strict round that was left. The server wilts the plant in its own copy of this world too.
+  broke(r) {
+    write(this.store, QUEUE, [...waiting(this.store), { at: Date.now(), minutes: r.roundMin || r.settings.focusMin, strict: true, broke: true, tag: '', room: r.id }].slice(-100));
+    this.saveRoom(r);
   }
   finished(r, { minutes, strict = [], tags = {} }) {
     // A phone that slept through the end still finished on time.
@@ -114,6 +131,9 @@ export class OfflineConnection {
   act(msg) {
     if (!this.room || ['public', 'transfer', 'askPause'].includes(msg.type)) return;
     if (msg.type === 'avatar') { this.user.avatar = msg.avatar; if (msg.name) this.user.name = msg.name; this.save(); }
+    // Only the iPhone knows if it was locked or if you went to another app, and it says so once
+    // you're back. Until then the round waits with its verdict.
+    if (msg.type === 'away') this.hold = this.inApp && msg.away;
     this.room.act(this.user.id, msg);
   }
 
@@ -135,6 +155,7 @@ export class OfflineConnection {
   async peek() { return {}; }
   friend() {}
   async block() { throw new Error(NEEDS_NET); }
+  async egg(action) { throw new Error(action === 'hatch' ? 'Your egg hatches once you’re back online. It keeps warm until then.' : NEEDS_NET); }
   async manageWorld() { throw new Error(NEEDS_NET); }
   async friendCode() { return { error: NEEDS_NET }; }
   async pingFriend() { return { error: NEEDS_NET }; }

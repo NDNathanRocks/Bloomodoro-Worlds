@@ -3,6 +3,7 @@
 import { RoomCore, emptyStats, creditRound, dayKey } from './room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL } from './progression.js';
 import { grantDrop, owned } from './loot.js';
+import { openNest, syncEggs, grantEgg, hatchEgg, eggNext, readyAt } from './eggs.js';
 import { moderate } from './moderation.js';
 
 const FRIENDS = [
@@ -83,6 +84,8 @@ export class DemoConnection {
         const res = creditRound(this.user.stats, { minutes: data.minutes * 10, groupSize: data.groupSize, day: dayKey(), localHour: new Date().getHours(), strict: (data.strict || []).includes(this.user.id), tag: data.tags?.[this.user.id] || '', uid: this.user.id });
         const drop = grantDrop(this.user.stats, { minutes: data.minutes * 10, groupSize: data.groupSize, strict: (data.strict || []).includes(this.user.id), theme: r.theme });
         if (drop) { res.drop = drop; res.toLevel = levelFromXp(this.user.stats.xp); }
+        res.eggs = [grantEgg(this.user.stats, { minutes: data.minutes * 10 }, Math.random, Date.now()), ...syncEggs(this.user.stats, Date.now())].filter(Boolean);
+        this.hurry();
         const m = r.members.get(this.user.id); if (m) { m.level = res.toLevel; m.badges = this.user.stats.badges; m.owned = owned(this.user.stats); }
         this.saveUser();
         this.fire('stats', this.user.stats);
@@ -93,8 +96,9 @@ export class DemoConnection {
     if (profile?.name) this.user.name = profile.name;
     if (profile?.avatar) this.user.avatar = profile.avatar;
     this.saveUser();
-    this.user.stats = { ...emptyStats(), ...this.user.stats };
-    r.join({ id: this.user.id, name: this.user.name, avatar: this.user.avatar, todayMin: this.user.stats.days[dayKey()] || 0, level: levelFromXp(this.user.stats.xp), badges: this.user.stats.badges, owned: owned(this.user.stats) });
+    this.user.stats = { ...emptyStats(), ...this.user.stats }; openNest(this.user.stats);
+    r.join({ id: this.user.id, name: this.user.name, avatar: this.user.avatar, todayMin: this.user.stats.days[dayKey()] || 0, level: levelFromXp(this.user.stats.xp), badges: this.user.stats.badges, owned: owned(this.user.stats), strict: profile?.strict });
+    if (profile?.tag) r.act(this.user.id, { type: 'tag', tag: profile.tag });
     this.fire('state', r.snapshot());
     this.fire('stats', this.user.stats);
     this.fire('link', 'online');
@@ -102,6 +106,18 @@ export class DemoConnection {
     FRIENDS.forEach((f, i) => this.timers.push(setTimeout(() => this.room === r && r.join(f), 1500 + i * 2200)));
     this.timers.push(setInterval(() => this.botLife(), 4000));
     return { state: r.snapshot(), stats: this.user.stats, me: this.user.id };
+  }
+
+  // Eggs take a minute here, so you can see one hatch.
+  hurry() { const now = Date.now(); for (const e of this.user.stats.nest.eggs) if (e.start && readyAt(e) - now > 60000) e.start -= readyAt(e) - now - 60000; }
+  async egg(action, id) {
+    const s = this.user.stats, from = levelFromXp(s.xp || 0);
+    if (action === 'next') eggNext(s, id);
+    const hatched = action === 'hatch' ? hatchEgg(s, id, Math.random, Date.now()) : null;
+    if (action === 'hatch' && !hatched) throw new Error('That egg needs a little longer.');
+    this.hurry(); this.saveUser(); this.fire('stats', s);
+    const m = this.room?.members.get(this.user.id); if (m) m.owned = owned(s);
+    return { hatched, stats: s, progress: { fromLevel: from, toLevel: levelFromXp(s.xp || 0), newBadges: [], unlocks: [], eggs: [] } };
   }
 
   stop() { this.timers.forEach(t => { clearInterval(t); clearTimeout(t); }); this.timers = []; }

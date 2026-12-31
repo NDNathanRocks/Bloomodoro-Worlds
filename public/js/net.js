@@ -3,8 +3,8 @@
 // "demo" runs the same room logic inside the page with a few pretend friends,
 // so the app can be tried anywhere, even with no server.
 
-import { OfflineConnection, rememberMe, recallMe, isLocal, rememberRoom, forgetAll, sendRounds } from './offline.js';
-import { native } from './native.js';
+import { OfflineConnection, rememberMe, recallMe, isLocal, rememberRoom, forgetAll, sendRounds, keepProfile } from './offline.js';
+import { native, wasLocked } from './native.js';
 
 const TOKEN_KEY = 'fg.token';
 // On the website the server is wherever the page came from. The iPhone app carries
@@ -75,6 +75,8 @@ class LiveConnection extends Emitter {
     this.socket = null;
     this.roomId = null;
     this.profile = null;
+    this.left = false; // whether the app was out of sight at any point since the line dropped
+    globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) this.left = true; });
   }
 
   serverNow() { return Date.now() + this.offset; }
@@ -155,9 +157,10 @@ class LiveConnection extends Emitter {
       this.fire('link', 'online');
       await this.syncClock();
       // Rejoin after any reconnect so the room state is always fresh.
-      if (this.roomId) this.join(this.roomId, this.profile).catch(() => {});
+      // A bad line isn't leaving: if the app was open all along, strict mode is told so.
+      if (this.roomId) this.join(this.roomId, { ...this.profile, stayed: !this.left && !document.hidden, locked: !document.hidden && await wasLocked() }).catch(() => {});
     });
-    s.on('disconnect', () => this.fire('link', 'offline'));
+    s.on('disconnect', () => { this.left = document.hidden; this.fire('link', 'offline'); });
     s.io.on('reconnect_attempt', () => this.fire('link', 'reconnecting'));
     s.on('state', st => this.gotState(st));
     s.on('fx', fx => this.fire('fx', fx));
@@ -166,6 +169,7 @@ class LiveConnection extends Emitter {
     s.on('progress', pr => this.fire('progress', pr));
     s.on('friends', f => this.fire('friends', f));
     s.on('friendRequest', f => this.fire('friendRequest', f));
+    s.on('strictLost', d => this.fire('strictLost', d));
     s.on('kicked', k => this.fire('kicked', k));
     s.on('friendPing', f => this.fire('friendPing', f));
     s.on('friendInvite', f => this.fire('friendInvite', f));
@@ -218,7 +222,8 @@ class LiveConnection extends Emitter {
   }
 
   async join(roomId, profile) {
-    this.roomId = roomId; this.profile = profile;
+    const { stayed, locked, ...lasting } = profile || {};
+    this.roomId = roomId; this.profile = lasting;
     const r = await this.ask('join', { roomId, ...profile, tz: new Date().getTimezoneOffset() });
     if (!r || r.error) { if (this.roomId === roomId) this.roomId = null; throw new Error(r?.error || 'Couldn’t open that world. Please try again.'); }
     this.roomId = r.state.id;
@@ -237,7 +242,9 @@ class LiveConnection extends Emitter {
   }
 
   leave() { this.socket?.emit('leave'); this.roomId = null; }
-  act(msg) { this.socket?.emit('act', msg); }
+  // Hatch an egg, or choose which one is warmed next.
+  async egg(action, id) { const d = await this.api('/api/egg/' + action, { id }); this.gotStats(d.stats); return d; }
+  act(msg) { this.profile = keepProfile(this.profile, msg); this.socket?.emit('act', msg); }
   setGoal(min) { this.socket?.emit('goal', min); }
   tutorialDone() { this.socket?.emit('tutorialDone'); }
   friend(action, id) { this.socket?.emit('friend:' + action, id); }

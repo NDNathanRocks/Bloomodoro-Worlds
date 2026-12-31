@@ -2,7 +2,7 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { OfflineConnection, waiting, sendRounds, recallMe, rememberRoom, rememberMe } from '../public/js/offline.js';
-import { remindersFor, Reminders } from '../public/js/native.js';
+import { remindersFor, Reminders, EggReminder } from '../public/js/native.js';
 
 class Emitter { constructor() { this.h = {}; } on(e, f) { (this.h[e] ||= []).push(f); } fire(e, d) { for (const f of this.h[e] || []) f(d); } }
 const box = () => { const m = new Map(); return { get: k => m.get(k) ?? null, set: (k, v) => m.set(k, v), del: k => m.delete(k) }; };
@@ -73,4 +73,49 @@ test('reminders follow the round and never outlive it', () => {
   const sent = [], r = new Reminders(d => { sent.push(d.alerts.length); });
   r.update(s, 25 * MIN); r.update(s, 24 * MIN); r.update({ ...s, pausedLeft: 9 }, MIN); r.update(null, 0); r.update({ ...s, endsAt: 9 }, MIN, false);
   assert.deepEqual(sent, [2, 0]);
+});
+
+test('strict works offline: leaving wilts a plant and is sent in, a locked phone does not', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-05-05T10:00:00') });
+  const start = async native => { const store = box(), c = new OfflineConnection(Emitter, store); c.inApp = native; await c.signInGuest('Stern Sten'); const id = await c.create({ name: 'Den' }); await c.join(id, { strict: true }); c.act({ type: 'start' }); t.mock.timers.tick(MIN); return { store, c, id, m: c.room.members.get(c.user.id) }; };
+
+  // On the web the page keeps counting while it's hidden.
+  let { store, c, id, m } = await start(false);
+  assert.ok(m.vow, 'strict from the first round on');
+  c.act({ type: 'away', away: true }); t.mock.timers.tick(32000);
+  assert.equal(m.broke, true);
+  assert.equal(c.room.garden.plants.filter(p => p.wilted).length, 1);
+  c.act({ type: 'away', away: false }); t.mock.timers.tick(25 * MIN);
+  const list = waiting(store); assert.deepEqual(list.map(r => [r.broke, r.room]), [[true, id]], 'the round is not sent as a finished one');
+  c.leave();
+
+  // The app can't tell a locked phone from another app until it's open again, so it waits for the phone's word.
+  ({ store, c, m } = await start(true));
+  c.act({ type: 'away', away: true }); t.mock.timers.tick(10 * MIN);
+  assert.equal(m.broke, false, 'no verdict yet');
+  c.act({ type: 'away', away: false, locked: true }); t.mock.timers.tick(15 * MIN);
+  assert.deepEqual(waiting(store).map(r => [r.strict, r.broke]), [[true, undefined]]);
+  c.leave();
+  ({ store, c, m } = await start(true));
+  c.act({ type: 'away', away: true }); t.mock.timers.tick(10 * MIN);
+  c.act({ type: 'away', away: false }); assert.equal(m.broke, true);
+  c.leave();
+});
+
+test('your character and strict choice survive a reconnect', async () => {
+  const { keepProfile } = await import('../public/js/offline.js');
+  let p = { name: 'A', avatar: { hat: 'leaf' }, strict: false };
+  p = keepProfile(p, { type: 'avatar', name: 'B', avatar: { hat: 'crown' } }); p = keepProfile(p, { type: 'strict', on: true }); p = keepProfile(p, { type: 'tag', tag: 'study' }); p = keepProfile(p, { type: 'move' });
+  assert.deepEqual(p, { name: 'B', avatar: { hat: 'crown' }, strict: true, tag: 'study' });
+});
+
+test('an egg alert is set on its own, so round reminders never wipe it', () => {
+  const calls = [], r = new EggReminder(d => { calls.push(d); });
+  const egg = { id: 'e1', rarity: 'mythic', start: 1000 };
+  r.update(egg, 1000 + 72 * 3600000, 1000); r.update(egg, 1000 + 72 * 3600000, 60000);
+  assert.equal(calls.length, 1, 'told once'); assert.deepEqual(calls[0].owns, ['egg']); assert.equal(calls[0].alerts[0].in, 72 * 3600);
+  r.update(null, 0, 60000); assert.deepEqual(calls[1], { owns: ['egg'], alerts: [] });
+  const round = []; const rr = new Reminders(d => { round.push(d); });
+  rr.update({ id: 'a', phase: 'focus', endsAt: 5, name: 'N', round: 1, settings: { roundsBeforeLong: 4, longMin: 15, shortMin: 5 } }, 60000);
+  assert.deepEqual(round[0].owns, ['focus', 'break']);
 });

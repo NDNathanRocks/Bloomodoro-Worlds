@@ -503,6 +503,62 @@ function buildPet(kind) {
     for (let i = 0; i < 3; i++) add(new THREE.ConeGeometry(0.04, 0.08, 4), '#f6c177', 0, 0.62 - i * 0.12, 0.05 - i * 0.12);
     const tail = add(new THREE.ConeGeometry(0.08, 0.35, 6), '#8fcf9a', 0, 0.2, -0.35); tail.rotation.x = -1.8; g.userData.tail = tail;
     eye(-0.07, 0.55, 0.32); eye(0.07, 0.55, 0.32);
+  } else if (kind === 'hedgehog') {
+    add(S(0.2), '#f0d9b8', 0, 0.18, 0.06, 1, 0.85, 1.2); add(S(0.235), '#8a6648', 0, 0.23, -0.06, 1.05, 0.95, 1.1);
+    for (let i = 0; i < 16; i++) { const a = i * 2.4, u = 0.25 + (i / 16) * 0.75, q = Math.sqrt(1 - u * u); const sp = add(new THREE.ConeGeometry(0.04, 0.13, 5), i % 2 ? '#6d4e36' : '#a67d58', Math.cos(a) * q * 0.24, 0.23 + u * 0.22, -0.06 + Math.sin(a) * q * 0.25); sp.rotation.set(Math.sin(a) * q * 1.3 - 0.3, 0, -Math.cos(a) * q * 1.3); }
+    add(S(0.045), '#33241c', 0, 0.2, 0.31); eye(-0.08, 0.27, 0.23); eye(0.08, 0.27, 0.23);
+    for (const x of [-0.14, 0.14]) add(S(0.05), '#d9b98f', x, 0.34, 0.12, 1, 1, 0.5);
+  } else if (kind === 'frog') {
+    add(S(0.23), '#7cc65a', 0, 0.18, 0, 1.15, 0.8, 1.05); add(S(0.17), '#d8f0b0', 0, 0.14, 0.1, 1.1, 0.75, 0.85);
+    for (const x of [-0.12, 0.12]) { add(S(0.08), '#7cc65a', x, 0.36, 0.08); add(S(0.055), '#fffdf2', x, 0.38, 0.13); add(S(0.03), '#2a211c', x, 0.385, 0.175); add(S(0.09), '#69b048', x * 1.9, 0.08, -0.04, 0.8, 0.7, 1.5); add(S(0.045), '#69b048', x * 1.4, 0.03, 0.24, 1.2, 0.5, 1.2); }
+    for (const x of [-0.13, 0.13]) add(S(0.03), '#ff9fb0', x, 0.25, 0.2, 1, 0.7, 0.5);
+  } else if (kind === 'duck') {
+    add(S(0.2), '#fff3c2', 0, 0.2, 0, 1, 0.9, 1.25); add(S(0.15), '#fff3c2', 0, 0.45, 0.12);
+    const bill = add(S(0.075), '#ff9d3c', 0, 0.42, 0.28, 1.1, 0.4, 1); bill.rotation.x = 0.1;
+    for (const x of [-1, 1]) { add(S(0.1), '#f7dd8a', x * 0.18, 0.23, -0.03, 0.4, 0.75, 1.3); add(S(0.05), '#ff9d3c', x * 0.08, 0.03, 0.08, 1, 0.4, 1.4); }
+    const tail = add(new THREE.ConeGeometry(0.07, 0.16, 6), '#fff3c2', 0, 0.3, -0.27); tail.rotation.x = -0.9; add(new THREE.ConeGeometry(0.03, 0.1, 5), '#f7dd8a', 0, 0.62, 0.1);
+    eye(-0.07, 0.49, 0.24); eye(0.07, 0.49, 0.24);
+  } else if (kind === 'penguin') {
+    add(S(0.22), '#3d4a66', 0, 0.28, 0, 1, 1.25, 0.95); add(S(0.18), '#ffffff', 0, 0.25, 0.07, 0.95, 1.2, 0.85); add(S(0.17), '#3d4a66', 0, 0.55, 0.02);
+    for (const x of [-1, 1]) { add(S(0.08), '#ffffff', x * 0.06, 0.54, 0.1, 1, 1.1, 0.8); const w = add(S(0.1), '#33405a', x * 0.23, 0.3, 0, 0.35, 1.5, 0.8); w.rotation.z = x * 0.35; add(S(0.06), '#ffa53c', x * 0.09, 0.03, 0.1, 1, 0.4, 1.3); }
+    add(new THREE.ConeGeometry(0.04, 0.1, 6), '#ffa53c', 0, 0.52, 0.2).rotation.x = Math.PI / 2; eye(-0.07, 0.58, 0.17); eye(0.07, 0.58, 0.17);
+  } else if (kind === 'koala') {
+    add(S(0.21), '#a9b1bd', 0, 0.21, 0, 1, 1, 0.95); add(S(0.13), '#eef0f3', 0, 0.2, 0.11, 1, 1.1, 0.7); add(S(0.19), '#a9b1bd', 0, 0.5, 0.05, 1.1, 0.95, 0.95);
+    for (const x of [-1, 1]) { add(S(0.11), '#a9b1bd', x * 0.21, 0.6, 0.02, 1, 1, 0.55); add(S(0.07), '#f6dfe4', x * 0.21, 0.6, 0.07, 1, 1, 0.4); add(S(0.07), '#98a1ae', x * 0.14, 0.06, 0.13); }
+    add(S(0.055), '#3a3540', 0, 0.48, 0.23, 0.85, 1.35, 0.7); eye(-0.09, 0.54, 0.21); eye(0.09, 0.54, 0.21);
+  } else if (kind === 'piglet') {
+    add(S(0.22), '#ffb9c6', 0, 0.23, 0, 1, 0.9, 1.25); add(S(0.17), '#ffb9c6', 0, 0.4, 0.2);
+    const sn = add(new THREE.CylinderGeometry(0.065, 0.07, 0.07, 12), '#ff93a8', 0, 0.38, 0.38); sn.rotation.x = Math.PI / 2; for (const x of [-0.024, 0.024]) add(S(0.014), '#b04c64', x, 0.38, 0.415);
+    for (const x of [-1, 1]) { const ear = add(new THREE.ConeGeometry(0.06, 0.12, 4), '#ff9fb2', x * 0.1, 0.56, 0.18); ear.rotation.z = -x * 0.5; for (const z of [0.14, -0.14]) add(S(0.055), '#ff9fb2', x * 0.12, 0.05, z); }
+    const tail = add(new THREE.TorusGeometry(0.045, 0.016, 6, 12), '#ff93a8', 0, 0.3, -0.29); tail.rotation.y = Math.PI / 2; g.userData.tail = tail; eye(-0.08, 0.46, 0.33); eye(0.08, 0.46, 0.33);
+  } else if (kind === 'axolotl') {
+    add(S(0.18), '#ffc4d4', 0, 0.17, -0.05, 1, 0.8, 1.6); add(S(0.19), '#ffc4d4', 0, 0.28, 0.24, 1.2, 0.85, 0.95);
+    for (const x of [-1, 1]) { for (let i = 0; i < 3; i++) { const f = add(new THREE.CapsuleGeometry(0.022, 0.12, 4, 6), '#ff6f9c', x * 0.27, 0.27 + i * 0.09, 0.16 - i * 0.02); f.rotation.z = -x * (1.5 - i * 0.45); } for (const z of [0.08, -0.2]) add(S(0.05), '#ffb0c5', x * 0.17, 0.05, z, 1.2, 0.6, 1); add(S(0.03), '#ff8fab', x * 0.13, 0.25, 0.4, 1, 0.7, 0.5); }
+    const tail = add(S(0.13), '#ffa9c1', 0, 0.2, -0.42, 0.3, 1, 1.5); g.userData.tail = tail; eye(-0.12, 0.33, 0.38); eye(0.12, 0.33, 0.38);
+  } else if (kind === 'redpanda') {
+    add(S(0.22), '#c9552e', 0, 0.23, 0, 0.95, 0.9, 1.25); add(S(0.13), '#3b2620', 0, 0.14, 0.05, 1.2, 0.8, 1.4); add(S(0.18), '#d9683a', 0, 0.44, 0.2, 1.1, 0.95, 0.95); add(S(0.085), '#fff3e4', 0, 0.39, 0.33, 1.1, 0.8, 0.8); add(S(0.03), '#2a211c', 0, 0.42, 0.4);
+    for (const x of [-1, 1]) { add(S(0.075), '#fff3e4', x * 0.15, 0.59, 0.17, 1, 1.1, 0.5); add(S(0.05), '#fff3e4', x * 0.09, 0.51, 0.34, 1, 0.6, 0.5); for (const z of [0.14, -0.14]) add(S(0.055), '#3b2620', x * 0.12, 0.05, z); }
+    const tail = new THREE.Group(); tail.position.set(0, 0.26, -0.24); tail.rotation.x = 0.5; body.add(tail); g.userData.tail = tail;
+    for (let i = 0; i < 5; i++) { const b = new THREE.Mesh(S(0.09 - Math.abs(i - 2) * 0.008), M(i % 2 ? '#f3c9a0' : '#c9552e')); b.position.z = -i * 0.085; b.castShadow = true; tail.add(b); }
+    eye(-0.08, 0.46, 0.36); eye(0.08, 0.46, 0.36);
+  } else if (kind === 'phoenix') {
+    const hot = { emissive: '#ff6a1a', emissiveIntensity: 0.45 };
+    add(S(0.19), '#ff8a2b', 0, 0.4, 0, 0.95, 1.05, 1.15, hot); add(S(0.14), '#ffb03a', 0, 0.62, 0.12, 1, 1, 1, hot); add(S(0.12), '#ffd873', 0, 0.38, 0.11, 1, 1.1, 0.7, hot);
+    add(new THREE.ConeGeometry(0.035, 0.1, 5), '#8a3d10', 0, 0.61, 0.27).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 3; i++) { const c = add(new THREE.ConeGeometry(0.03, 0.16, 5), i === 1 ? '#ffe28a' : '#ff5a36', (i - 1) * 0.05, 0.8, 0.06, 1, 1, 1, hot); c.rotation.z = -(i - 1) * 0.4; }
+    for (const x of [-1, 1]) for (let i = 0; i < 3; i++) { const w = add(S(0.13), ['#ff5a36', '#ff8a2b', '#ffc246'][i], x * (0.2 + i * 0.08), 0.46 - i * 0.05, -0.05 - i * 0.04, 0.9, 0.28, 0.6, hot); w.rotation.z = x * (0.7 - i * 0.2); }
+    const tail = new THREE.Group(); tail.position.set(0, 0.34, -0.18); body.add(tail); g.userData.tail = tail;
+    for (let i = -1; i <= 1; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.42, 6), M(i ? '#ff5a36' : '#ffc246', hot)); f.position.set(i * 0.08, -0.03, -0.18); f.rotation.set(-1.9, 0, i * 0.3); tail.add(f); }
+    g.userData.floaty = true; eye(-0.06, 0.66, 0.24); eye(0.06, 0.66, 0.24);
+  } else if (kind === 'moonwhale') {
+    const glow = { emissive: '#5c6fe0', emissiveIntensity: 0.35 };
+    add(S(0.26), '#6f7fe0', 0, 0.55, 0, 1.05, 0.85, 1.5, glow); add(S(0.22), '#dfe4ff', 0, 0.49, 0.06, 1, 0.75, 1.45, glow);
+    const tail = new THREE.Group(); tail.position.set(0, 0.6, -0.4); body.add(tail); g.userData.tail = tail;
+    const st = new THREE.Mesh(S(0.1), M('#6f7fe0', glow)); st.scale.set(0.8, 0.7, 1.4); tail.add(st);
+    for (const x of [-1, 1]) { const f = new THREE.Mesh(S(0.1), M('#8b98ee', glow)); f.scale.set(1.5, 0.3, 0.8); f.position.set(x * 0.13, 0.08, -0.15); f.rotation.z = x * 0.4; tail.add(f); const fin = add(S(0.1), '#8b98ee', x * 0.29, 0.44, 0.08, 1.3, 0.3, 0.7, glow); fin.rotation.z = -x * 0.5; }
+    for (const [x, y, z] of [[0.12, 0.75, 0.1], [-0.1, 0.77, -0.05], [0.04, 0.78, -0.2], [-0.17, 0.7, 0.18]]) add(S(0.022), '#fff4b0', x, y, z, 1, 1, 1, { emissive: '#ffe680', emissiveIntensity: 1.5 });
+    const moon = add(new THREE.TorusGeometry(0.075, 0.026, 8, 16, 4.2), '#ffe9a0', 0, 0.96, 0.05, 1, 1, 1, { emissive: '#ffd966', emissiveIntensity: 1 }); moon.rotation.z = 0.8;
+    g.userData.floaty = true; eye(-0.2, 0.58, 0.29); eye(0.2, 0.58, 0.29);
   } else return null;
   const sh = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.15, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2; sh.position.y = 0.02; g.add(sh);
@@ -530,7 +586,19 @@ function buildCan() {
 }
 
 // ---------------------------------------------------------------- plants
+// Left alone in the middle of a strict round: bent over, brown, with a fallen petal.
+function buildWilted(p) {
+  const g = new THREE.Group(), stem = M('#a08a55'), dry = M('#b79a78');
+  const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+  const curve = new THREE.CatmullRomCurve3([[0, 0, 0], [0.02, 0.42, 0], [0.14, 0.62, 0], [0.32, 0.56, 0], [0.4, 0.34, 0]].map(v => new THREE.Vector3(...v)));
+  add(new THREE.TubeGeometry(curve, 16, 0.035, 6), stem, 0, 0, 0);
+  const bud = add(new THREE.SphereGeometry(0.14, 10, 8), dry, 0.41, 0.24, 0); bud.scale.set(0.85, 1.25, 0.85); bud.rotation.z = 0.2;
+  const leaf = add(new THREE.SphereGeometry(0.12, 8, 6), stem, -0.1, 0.16, 0.02); leaf.scale.set(1.3, 0.3, 0.5); leaf.rotation.z = 0.7;
+  for (const [x, z] of [[0.3, 0.2], [0.52, -0.12], [0.16, -0.22]]) { const f = add(new THREE.SphereGeometry(0.07, 8, 5), M(shade(p.color || '#f2a65a', -0.12)), x, 0.03, z); f.scale.set(1, 0.18, 0.7); f.rotation.y = x * 9; }
+  return g;
+}
 function buildPlant(p, theme) {
+  if (p.wilted) return buildWilted(p);
   const g = new THREE.Group();
   if (NEW_THEMES[theme]) {
     const add = (geo, m, x, y, z, s = 1) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.setScalar(s); o.castShadow = true; g.add(o); return o; };
@@ -1044,14 +1112,15 @@ export class World {
     for (const p of garden.plants || []) {
       seen.add(p.id);
       let obj = this.plants.get(p.id);
-      if (!obj || force) {
+      const turned = obj && !!obj.userData.wilted !== !!p.wilted; // wilted, or standing up again
+      if (!obj || force || turned) {
         if (obj) this.plantGroup.remove(obj);
         obj = buildPlant(p, this.themeName);
         obj.position.set(p.x, 0, p.z);
         obj.rotation.y = (p.x * 13 + p.z * 7) % TAU;
-        obj.userData = { g: p.g, shown: force || !this.plants.size ? p.g : 0.01, sway: Math.random() * TAU };
+        obj.userData = { g: p.g, shown: force || !this.plants.size ? p.g : 0.01, sway: Math.random() * TAU, wilted: !!p.wilted };
         this.plantGroup.add(obj); this.plants.set(p.id, obj);
-        if (!force && this.plants.size > 1) this.burst(obj.position, '🌱', 1);
+        if (!force && this.plants.size > 1) this.burst(obj.position, p.wilted ? '🥀' : turned ? '🌷' : '🌱', turned ? 3 : 1);
       }
       obj.userData.g = p.g;
     }
@@ -1482,6 +1551,7 @@ export class AvatarPreview {
       this.t += dt;
       try {
         if (this.avatar) { this.avatar.update(dt, this.t, 'idle'); this.avatar.group.position.set(this.avatar.pet ? -0.3 : 0, 0, 0); this.avatar.group.rotation.y = Math.sin(this.t * 0.8) * 0.6; if (this.avatar.pet) { this.avatar.pet.position.set(0.75, 0, 0.35); this.avatar.pet.rotation.y = -0.6 + Math.sin(this.t) * 0.3; const b = this.avatar.pet.userData.body; b.position.y = (Math.max(0, Math.sin(this.t * 2.4)) ** 8) * 0.25 + (this.avatar.pet.userData.floaty ? 0.15 : 0); } }
+        if (this.solo) { const b = this.solo.userData.body; this.solo.rotation.y = Math.sin(this.t * 0.9) * 0.7; b.position.y = Math.abs(Math.sin(this.t * 3)) ** 3 * 0.12 + (this.solo.userData.floaty ? Math.sin(this.t * 2) * 0.05 : 0); if (this.solo.userData.tail) this.solo.userData.tail.rotation.y = Math.sin(this.t * 4) * 0.4; }
         this.renderer.render(this.scene, this.camera);
       } catch (e) { console.warn('preview', e); }
       requestAnimationFrame(loop);
@@ -1494,6 +1564,8 @@ export class AvatarPreview {
     this.avatar.alwaysTrail = true;
     this.scene.add(this.avatar.group);
   }
+  // Just a pet, close up.
+  showPet(kind) { this.solo = buildPet(kind); this.solo.scale.setScalar(2.1); this.scene.add(this.solo); }
   wave() { this.avatar?.play('cheer'); }
   dispose() { this.running = false; this.ro?.disconnect(); this.renderer.dispose(); }
 }
