@@ -7,7 +7,7 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson, reviveIn, weekOf } from './public/js/room.js';
+import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson, reviveIn, weekOf, cut } from './public/js/room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests, newUnlocks, TAGS } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
 import { grantDrop, owned, LOOT_BY_ID } from './public/js/loot.js';
@@ -81,7 +81,7 @@ apple?.check().then(ok => console.log(ok ? 'Sign in with Apple key: works' : 'Ap
 const accountKind = id => id.startsWith('g_') ? 'google' : id.startsWith('a_') ? 'apple' : 'guest';
 
 // A first name from Google or Apple, if it passes the same rules as any other name.
-const friendly = name => { const n = moderate(String(name || '').slice(0, 24), { where: 'name' }); return n.ok ? n.text : 'Friend'; };
+const friendly = name => { const n = moderate(cut(name || '', 24), { where: 'name' }); return n.ok ? n.text : 'Friend'; };
 async function userRecord(id, defaults = {}) {
   let u = await store.getUser(id);
   if (u?.banned) return u;
@@ -161,7 +161,7 @@ app.use('/api/', (req, res, next) => {
   res.set({ 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Max-Age': '600' });
   res.sendStatus(204);
 });
-app.use('/api/', limit('api', 120, 60000));
+app.use('/api/', limit('api', 600, 60000));
 // Only accept API writes from our own pages (stops other sites posting on someone's behalf).
 app.use('/api/', (req, res, next) => {
   if (req.method === 'GET') return next();
@@ -190,7 +190,7 @@ async function bringGuest(u, guestToken) {
 const signedIn = (res, u, kind) => res.json({ token: sign({ id: u.id, kind, iat: Date.now() }), user: publicUser(u) });
 const BANNED = 'This account was closed for breaking the rules.';
 
-app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, res) => {
+app.post('/api/auth/google', limit('google', 80, 10 * 60000), wrap(async (req, res) => {
   if (!google) return res.status(400).json({ error: 'Google sign-in is not set up on this server yet.' });
   let p;
   try { p = (await google.verifyIdToken({ idToken: req.body?.credential, audience: googleIds })).getPayload(); }
@@ -203,7 +203,7 @@ app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, r
   signedIn(res, u, 'google');
 }));
 
-app.post('/api/auth/apple', limit('apple', 20, 10 * 60000), wrap(async (req, res) => {
+app.post('/api/auth/apple', limit('apple', 80, 10 * 60000), wrap(async (req, res) => {
   const b = req.body || {};
   let sub;
   try { sub = await verifyApple(b.credential, { nonce: b.nonce, audience: APPLE_APP }); }
@@ -216,11 +216,11 @@ app.post('/api/auth/apple', limit('apple', 20, 10 * 60000), wrap(async (req, res
   signedIn(res, u, 'apple');
 }));
 
-app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res) => {
+app.post('/api/auth/guest', limit('guest', 80, 10 * 60000), wrap(async (req, res) => {
   const prev = verify(req.body?.token);
   // simple bot check: a hidden field people never see, so only scripts fill it in
   if (!prev && req.body?.website) return res.status(400).json({ error: 'Please try that again.' });
-  const nm = moderate(String(req.body?.name || 'Friend').slice(0, 24), { where: 'name' });
+  const nm = moderate(cut(req.body?.name || 'Friend', 24), { where: 'name' });
   if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
   if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
   const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
@@ -261,9 +261,9 @@ app.post('/api/auth/redeem', limit('redeem', 10, 10 * 60000), wrap(async (req, r
 app.post('/api/profile', limit('profile', 30, 10 * 60000), wrap(async (req, res) => {
   const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
   const b = req.body || {};
-  if (b.name != null) { const nm = moderate(String(b.name).slice(0, 24), { where: 'name' }); if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick another name.' }); u.name = nm.text; }
+  if (b.name != null) { const nm = moderate(cut(b.name, 24), { where: 'name' }); if (!nm.ok) return res.status(400).json({ error: nm.reason || 'Please pick another name.' }); u.name = nm.text; }
   if (b.about != null) {
-    const raw = String(b.about).slice(0, 60).trim();
+    const raw = cut(b.about, 60).trim();
     if (!raw) u.about = '';
     else { const ab = moderate(raw, { where: 'about' }); if (!ab.ok) return res.status(400).json({ error: ab.reason || 'Please keep it kind.' }); u.about = ab.text; }
   }
@@ -502,7 +502,7 @@ app.post('/api/myworlds/:action', limit('myworlds', 60, 10 * 60000), wrap(async 
   if (!d || d.official) return res.status(404).json({ error: 'That world is already gone.' });
   if (d.hostId !== u.id) return res.status(403).json({ error: 'Only the host can do that. You can still take it off your list.' });
   if (action === 'rename') {
-    const nm = moderate(String(req.body?.name || '').slice(0, 40), { where: 'world' });
+    const nm = moderate(cut(req.body?.name || '', 40), { where: 'world' });
     if (!nm.ok || !nm.text.trim()) return res.status(400).json({ error: nm.reason || 'Please pick a name.' });
     if (live) { live.name = nm.text; live.changed(); } else store.putRoom({ ...d, name: nm.text });
     u.roomNames = { ...(u.roomNames || {}), [id]: nm.text }; store.putUser(u);
@@ -588,11 +588,12 @@ const ipSockets = new Map();
 const io = new Server(server, {
   pingInterval: 10000, pingTimeout: 20000, maxHttpBufferSize: 2e4,
   cors: { origin: APP_ORIGINS },
-  // only our own pages may open a live connection, and one network can't open hundreds
+  // only our own pages may open a live connection, and one network can't open endless ones.
+  // Phone carriers and schools put many people behind one address, so the limit is generous.
   allowRequest(req, cb) {
     if (!fromUs(req.headers.origin, req.headers.host)) return cb('origin', false);
     const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
-    if ((ipSockets.get(ip) || 0) >= 30 || !rate('sock:' + ip, 60, 60000)) return cb('busy', false);
+    if ((ipSockets.get(ip) || 0) >= 200 || !rate('sock:' + ip, 400, 60000)) return cb('busy', false);
     cb(null, true);
   },
 });
@@ -775,7 +776,7 @@ io.on('connection', socket => {
     const seen = nonce && recentCreates.get(user.id + ':' + nonce);
     if (seen) return ack({ id: seen });
     if (limited()) return ack({ error: 'Slow down a little and try again in a moment.' });
-    const wn = moderate(String(opts.name || `${user.name}'s garden`).slice(0, 40), { where: 'world' });
+    const wn = moderate(cut(opts.name || `${user.name}'s garden`, 40), { where: 'world' });
     if (!wn.ok) return ack({ error: wn.reason || 'Please pick another name.' });
     if (opts.isPublic) { const why = await canListPublic(user); if (why) return ack({ error: why }); }
     const id = await newRoomId();
@@ -799,7 +800,7 @@ io.on('connection', socket => {
     if (room && room !== r) quitRoom();
     room = r;
     socket.join(r.id);
-    if (opts.name) { const nm = moderate(String(opts.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
+    if (opts.name) { const nm = moderate(cut(opts.name, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
     const lv = level(user);
     if (opts.avatar) user.avatar = cleanAvatar(opts.avatar, lv, user.stats.badges, owned(user.stats));
     if (!r.official) user.rooms = [...(user.rooms || []).filter(x => x !== r.id), r.id].slice(-24);
@@ -839,7 +840,7 @@ io.on('connection', socket => {
     }
     if (msg.type === 'avatar') {
       user.avatar = cleanAvatar(msg.avatar, level(user), user.stats.badges, owned(user.stats));
-      if (msg.name) { const nm = moderate(String(msg.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
+      if (msg.name) { const nm = moderate(cut(msg.name, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
       store.putUser(user);
     }
     room.act(user.id, msg);

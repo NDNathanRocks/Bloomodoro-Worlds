@@ -1,23 +1,41 @@
-// Saving: a busy world must still be written to disk, and never half-written.
-import { test } from 'node:test';
+// Saving to Postgres, with a pretend database that refuses what the real one refuses.
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { openStore } from '../store.js';
+import { PgStore } from '../store.js';
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+function db() {
+  const saved = new Map();
+  return { saved, pool: { async query(sql, [id, data] = []) {
+    if (!/^insert/.test(sql)) return { rows: [] };
+    const text = typeof data === 'string' ? data : JSON.stringify(data);
+    if (/\\u0000|\\ud[89a-f]/i.test(text)) throw new Error('unsupported Unicode escape sequence');
+    if (id === 'broken') throw Object.assign(new Error('invalid input syntax for type json'), { code: '22P02' });
+    saved.set(id, JSON.parse(text)); return { rows: [] };
+  } } };
+}
+// The next try is far enough away to be left out of the test.
+const quiet = s => { clearTimeout(s.timer); s.timer = null; };
+const open = () => { const s = new PgStore('postgres://x'), d = db(); s.pool = d.pool; clearTimeout(s.timer); return { s, saved: d.saved }; };
 
-test('constant changes do not hold up saving', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'bloom-store-'));
-  try {
-    const store = await openStore({ dataDir: dir });
-    for (let i = 0; i < 20; i++) { store.putRoom({ id: 'busy', n: i }); await sleep(100); }
-    const saved = JSON.parse(readFileSync(path.join(dir, 'store.json'), 'utf8'));
-    assert.equal(saved.rooms.busy.id, 'busy');
-    store.putRoom({ id: 'busy', n: 99 });
-    await Promise.all([store.save(), store.save(), store.save()]);
-    assert.equal(JSON.parse(readFileSync(path.join(dir, 'store.json'), 'utf8')).rooms.busy.n, 99);
-    await sleep(1300); // let the last timer finish before the folder goes
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test('half an emoji or a stray character never stops a save', async () => {
+  const { s, saved } = open();
+  s.putUser({ id: 'a', name: 'Rose \ud83c', about: 'hi\u0000there' }); s.putUser({ id: 'b', name: 'Bo 🌸' });
+  await s.save(); clearTimeout(s.timer);
+  assert.equal(saved.get('b').name, 'Bo 🌸'); assert.ok(saved.get('a').name.startsWith('Rose'));
+});
+
+test('one record the database refuses does not hold up everyone else', async () => {
+  const { s, saved } = open();
+  s.putUser({ id: 'broken' }); s.putUser({ id: 'b', name: 'Bo' }); s.putRoom({ id: 'r', name: 'R' });
+  await s.save().catch(() => {}); clearTimeout(s.timer);
+  assert.ok(saved.has('b')); assert.ok(saved.has('r'));
+});
+
+test('when the database is away, everything waits and is saved later', async () => {
+  const { s, saved } = open(), real = s.pool; let tries = 0;
+  s.pool = { query: async () => { tries++; throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); } };
+  for (let i = 0; i < 50; i++) s.putUser({ id: 'u' + i });
+  await s.save().catch(() => {}); clearTimeout(s.timer); s.timer = null;
+  assert.ok(tries < 10, 'it does not try all 50 against a database that is away');
+  s.pool = real; await s.save(); clearTimeout(s.timer); assert.equal(saved.size, 50);
 });

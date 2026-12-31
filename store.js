@@ -8,16 +8,23 @@ export async function openStore({ databaseUrl, dataDir }) {
   return databaseUrl ? new PgStore(databaseUrl).init() : new FileStore(dataDir).init();
 }
 
+// Postgres refuses half an emoji (a name cut off in the wrong place) and the zero character,
+// so those are taken out on the way in.
+export function toJson(data) {
+  const text = JSON.stringify(data);
+  return /\\u0000|\\ud[89a-f]/i.test(text) ? JSON.stringify(data, (k, v) => typeof v === 'string' ? v.toWellFormed().replaceAll('\0', '') : v) : text;
+}
+
 class Cache {
   constructor() { this.users = new Map(); this.rooms = new Map(); this.dirty = new Set(); this.timer = null; this.pending = new Map(); this.gone = new Set(); }
-  mark(kind, id) {
+  mark(kind, id, wait = 1200) {
     this.dirty.add(kind + ':' + id);
     // Never push a waiting save back: in a busy world changes arrive faster than
     // the delay, and a save that keeps moving would never happen.
     this.timer ||= setTimeout(() => {
       this.timer = null;
       this.save().catch(e => console.error('save failed', e.message));
-    }, 1200);
+    }, wait);
   }
   // One save at a time, so a slow one can't be overtaken by a newer one.
   save() {
@@ -27,11 +34,13 @@ class Cache {
   }
 }
 
-class PgStore extends Cache {
+export class PgStore extends Cache {
   constructor(url) { super(); this.url = url; this.kind = 'postgres'; }
   async init() {
     const { default: pg } = await import('pg');
-    this.pool = new pg.Pool({ connectionString: this.url, ssl: /localhost|127\.0\.0\.1/.test(this.url) ? false : { rejectUnauthorized: false }, max: 4 });
+    this.pool = new pg.Pool({ connectionString: this.url, ssl: /localhost|127\.0\.0\.1/.test(this.url) ? false : { rejectUnauthorized: false }, max: 4, connectionTimeoutMillis: 10000, query_timeout: 20000 });
+    // A resting connection that the database closes is replaced by itself.
+    this.pool.on('error', e => console.error('database connection', e.message));
     await this.pool.query(`create table if not exists fg_users (id text primary key, data jsonb not null, updated_at timestamptz default now());
       create table if not exists fg_rooms (id text primary key, data jsonb not null, updated_at timestamptz default now());
       create table if not exists fg_meta (id text primary key, data jsonb not null, updated_at timestamptz default now());
@@ -81,20 +90,24 @@ class PgStore extends Cache {
   async listRooms() { const r = await this.pool.query("select data from fg_rooms where data->>'isPublic' = 'true' or data ? 'official' order by updated_at desc limit 60"); return r.rows.map(x => x.data); }
   async flush() {
     const keys = [...this.dirty]; this.dirty.clear();
-    for (const [i, k] of keys.entries()) {
+    let next = 0, down = null;
+    const one = async k => {
       const [kind, id] = [k.slice(0, 1), k.slice(2)];
-      if (kind === 'm') continue;
+      if (kind === 'm') return;
       const table = kind === 'u' ? 'fg_users' : 'fg_rooms';
       const data = (kind === 'u' ? this.users : this.rooms).get(id);
-      if (!data) continue;
+      if (!data) return;
       try {
-        await this.pool.query(`insert into ${table} (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()`, [id, data]);
-      } catch (e) { // keep what didn't save and try again shortly
-        for (const r of keys.slice(i)) this.dirty.add(r);
-        this.mark(kind, id);
-        throw e;
+        await this.pool.query(`insert into ${table} (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()`, [id, toJson(data)]);
+      } catch (e) {
+        // Refused for what is in it: trying again won't help, and nobody else should wait for it.
+        if (/^2[23]/.test(e.code || '')) return console.error('not saved', table, e.code, e.message);
+        down = e; this.dirty.add(k);
       }
-    }
+    };
+    // Four at a time. If the database is away, everything that is left waits for a later try.
+    await Promise.all([1, 2, 3, 4].map(async () => { while (!down && next < keys.length) await one(keys[next++]); }));
+    if (down) { for (const k of keys.slice(next)) this.dirty.add(k); this.mark(keys[0].slice(0, 1), keys[0].slice(2), 5000); throw down; }
   }
 }
 
