@@ -4,6 +4,8 @@
 // little luck, a pity counter guarantees something special now and then, and
 // a duplicate turns into bonus XP. Each world also hides two of its own.
 
+import { COSMETICS, isUnlocked, levelFromXp } from './progression.js';
+
 export const RARITY = {
   common: { label: 'Common', color: '#9fb59a', weight: 60, dupXp: 5 },
   rare: { label: 'Rare', color: '#5aa7ff', weight: 25, dupXp: 15 },
@@ -118,7 +120,9 @@ export function applyDrop(stats, drop) {
   if (drop.xp) stats.xp = (stats.xp || 0) + drop.xp;
   return drop;
 }
-export const owned = stats => Object.keys(stats?.loot?.items || {});
+// Everything someone has that isn't simply a matter of level: treasures and hatched pets.
+// Pets from before there were eggs count too, even if their nest hasn't been made yet.
+export const owned = stats => [...Object.keys(stats?.loot?.items || {}), ...(stats?.nest?.pets || COSMETICS.pet.filter(p => p.id !== 'none' && isUnlocked('pet', p.id, levelFromXp(stats?.xp || 0), stats?.badges || [])).map(p => p.id))];
 // Roll and record a drop after a credited round. Returns the drop or null.
 export function grantDrop(stats, { minutes, groupSize = 1, strict = false, theme = 'meadow' }, rng = Math.random) {
   const loot = stats.loot || {};

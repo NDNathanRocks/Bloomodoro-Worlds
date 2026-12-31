@@ -61,13 +61,24 @@ export const COSMETICS = {
   pet: [
     { id: 'none', label: 'No pet', level: 1 },
     { id: 'chick', label: 'Pip the chick', level: 1 },
-    { id: 'cat', label: 'Mochi the cat', level: 3 },
-    { id: 'bunny', label: 'Bun the bunny', level: 5 },
-    { id: 'fox', label: 'Ember the fox', level: 8 },
-    { id: 'sprite', label: 'Glim the sprite', badge: 'earlybird' },
-    { id: 'owl', label: 'Hoot the owl', badge: 'nightowl' },
-    { id: 'turtle', label: 'Shelly the turtle', badge: 'streak7' },
-    { id: 'dragon', label: 'Puff the dragonlet', level: 12 },
+    { id: 'cat', label: 'Mochi the cat', level: 3, egg: 'common' },
+    { id: 'bunny', label: 'Bun the bunny', level: 5, egg: 'common' },
+    { id: 'fox', label: 'Ember the fox', level: 8, egg: 'rare' },
+    { id: 'sprite', label: 'Glim the sprite', badge: 'earlybird', egg: 'rare' },
+    { id: 'owl', label: 'Hoot the owl', badge: 'nightowl', egg: 'rare' },
+    { id: 'turtle', label: 'Shelly the turtle', badge: 'streak7', egg: 'epic' },
+    { id: 'dragon', label: 'Puff the dragonlet', level: 12, egg: 'epic' },
+    // only found in eggs (see eggs.js)
+    { id: 'hedgehog', label: 'Thistle the hedgehog', egg: 'common' },
+    { id: 'frog', label: 'Pond the frog', egg: 'common' },
+    { id: 'duck', label: 'Waddle the duckling', egg: 'common' },
+    { id: 'penguin', label: 'Pebble the penguin', egg: 'rare' },
+    { id: 'koala', label: 'Dozy the koala', egg: 'rare' },
+    { id: 'piglet', label: 'Truffle the piglet', egg: 'rare' },
+    { id: 'axolotl', label: 'Bubbles the axolotl', egg: 'epic' },
+    { id: 'redpanda', label: 'Maple the red panda', egg: 'epic' },
+    { id: 'phoenix', label: 'Cinder the phoenix', egg: 'legendary' },
+    { id: 'moonwhale', label: 'Luna the moon whale', egg: 'mythic' },
   ],
 };
 
@@ -141,7 +152,7 @@ export function bumpDaily(stats, day, key, n = 1) {
 // What each milestone gives you, so the app can say exactly what's new and where.
 export function rewardsFor(badgeId) {
   const out = [];
-  for (const [kind, list] of Object.entries(COSMETICS)) for (const c of list) if (c.badge === badgeId) out.push({ kind, ...c });
+  for (const [kind, list] of Object.entries(COSMETICS)) for (const c of list) if (c.badge === badgeId) out.push({ kind, ...c, label: c.egg ? `the egg of ${c.label}` : c.label });
   return out;
 }
 
@@ -153,7 +164,7 @@ export function isUnlocked(kind, id, level, badges = []) {
   const item = COSMETICS[kind]?.find(c => c.id === id);
   if (!item) return false;
   if (item.badge) return badges.includes(item.badge);
-  return level >= item.level;
+  return level >= (item.level || Infinity);
 }
 
 export function unlockHint(item) {
@@ -161,10 +172,11 @@ export function unlockHint(item) {
   return `Level ${item.level}`;
 }
 
-// What became newly available when moving between two states.
+// What became newly available when moving between two states. Pets aren't here: they come as eggs.
 export function newUnlocks(fromLevel, toLevel, fromBadges = [], toBadges = []) {
   const out = [];
   for (const [kind, list] of Object.entries(COSMETICS)) {
+    if (kind === 'pet') continue;
     for (const c of list) {
       const was = c.badge ? fromBadges.includes(c.badge) : fromLevel >= c.level;
       const now = c.badge ? toBadges.includes(c.badge) : toLevel >= c.level;

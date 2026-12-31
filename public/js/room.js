@@ -4,6 +4,7 @@
 // That is what keeps a group in step even when a phone sleeps or a tab lags.
 
 import { LOOT_BY_ID } from './loot.js';
+import { openNest } from './eggs.js';
 import { xpFor, levelFromXp, checkBadges, newUnlocks, isUnlocked, COSMETICS, PUBLIC_WORLD_LEVEL, TAGS, bumpDaily, claimQuests } from './progression.js';
 import { moderate, REACTIONS } from './moderation.js';
 import { GAMES, pickGame, MAX_SCORE, dropFour, fourWinner } from './arcade.js';
@@ -37,13 +38,15 @@ const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().
 export function cleanAvatar(a, level = null, badges = [], own = null) {
   if (!a || typeof a !== 'object') a = {};
   const hex = /^#[0-9a-f]{6}$/i;
+  // A pet has to be hatched. The chick is everyone's.
+  const pet = id => COSMETICS.pet.some(c => c.id === id) && (own == null || id === 'chick' || own.includes(id));
   const ok = (kind, id) => COSMETICS[kind].some(c => c.id === id) && (level == null || isUnlocked(kind, id, level, badges));
   return {
     color: hex.test(a.color) ? a.color : '#f2a65a',
     accent: hex.test(a.accent) ? a.accent : '#6b4f3a',
     hat: ok('hat', a.hat) ? a.hat : 'leaf',
     extra: ok('extra', a.extra) ? a.extra : 'none',
-    pet: ok('pet', a.pet) ? a.pet : 'none',
+    pet: pet(a.pet) ? a.pet : 'none',
     shape: ['round', 'tall', 'tiny', 'chonky', 'bear', 'kitty', 'bunbun', 'dino', 'dragon', 'sprout'].includes(a.shape) ? a.shape : 'round',
     face: ['happy', 'sleepy', 'wink', 'cat'].includes(a.face) ? a.face : 'happy',
     aura: LOOT_BY_ID[a.aura]?.kind === 'aura' && (own == null || own.includes(a.aura)) ? a.aura : 'none',
@@ -65,7 +68,22 @@ function hashStr(str) {
 function mulberryLite(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const EMOTES = ['wave', 'dance', 'cheer', 'sleep', 'hug', 'water'];
 export const STRICT_GRACE = 30000; // strict mode: the longest you can be away in one go
-const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
+const MIND_CHANGE = 60000; // how long into a round you can still switch strict mode on or off for it
+const BACK_SOON = 180000; // leave a world and come back within this, and the round goes on for you
+export const WEEK_GOALS = [60, 150, 300, 600, 1200];
+// Weeks start on Monday (the first day of 1970 was a Thursday).
+export const weekKey = t => new Date((Math.floor((t / 86400000 - 4) / 7) * 7 + 4) * 86400000).toISOString().slice(0, 10);
+export function weekOf(garden, t) {
+  const w = garden.week, k = weekKey(t);
+  return w?.k === k ? w : { k, min: 0, goal: w?.goal || 300, hit: false, won: w?.won || 0 };
+}
+// Someone kept a strict promise: their wilted plants stand up again. Returns how many.
+export function reviveIn(garden, id) {
+  const mine = (garden?.plants || []).filter(p => p.wilted && p.owner === id);
+  for (const p of mine) { delete p.wilted; p.g = Math.max(p.g, 0.5); }
+  return mine.length;
+}
+const HOST_ONLY = new Set(['weekGoal', 'start', 'pause', 'resume', 'skip', 'reset', 'settings', 'theme', 'rename', 'transfer', 'public', 'kick', 'ban', 'unban', 'lock']);
 export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
 const REPORTS_TO_REMOVE = 3, REPORT_WINDOW = 30 * 60000, REMOVE_FOR = 60 * 60000;
 
@@ -75,7 +93,7 @@ export function forgetPerson(d, id) {
   return { ...d, bans, hostId: d.hostId === id ? '' : d.hostId, allow: (d.allow || []).filter(x => x !== id), people: (d.people || []).filter(p => p.id !== id),
     timer: d.timer && { ...d.timer, startedBy: '', pausedBy: '' },
     board: (d.board || []).filter(p => p.uid !== id).map(p => ({ ...p, cheers: (p.cheers || []).filter(x => x !== id), reports: (p.reports || []).filter(x => x !== id) })),
-    garden: d.garden && { ...d.garden, plants: (d.garden.plants || []).map(p => p.owner === id ? { ...p, id: p.id.replace(id.slice(-4), 'gone'), owner: 'garden' } : p) } };
+    garden: d.garden && { ...d.garden, plants: (d.garden.plants || []).filter(p => !(p.wilted && p.owner === id)).map(p => p.owner === id ? { ...p, id: p.id.replace(id.slice(-4), 'gone'), owner: 'garden' } : p) } };
 }
 
 export class RoomCore {
@@ -92,6 +110,8 @@ export class RoomCore {
     this.round = 1;
     this.startedBy = '';
     this.members = new Map(); // userId -> member
+    this.gone = new Map();    // who left the world during this round, so leaving is no way out of a strict one
+    this.roundMin = 0;        // how long the running focus round is, whatever the settings say by now
     this.garden = { plants: [], totalMin: 0, sessions: 0 };
     this.version = 0;
     this.listeners = new Set();
@@ -119,8 +139,8 @@ export class RoomCore {
     return {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings, garden: this.garden, hostId: this.hostId, isPublic: this.isPublic, official: this.official, board: this.board.slice(0, 40), bans: this.bans, locked: this.locked, allow: this.allow.slice(-60),
       // the running round, so a server restart doesn't wipe a round in progress
-      timer: { phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft, pausedBy: this.pausedBy, round: this.round, startedBy: this.startedBy, savedAt: this.now() },
-      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', inRoundSince: m.inRoundSince || 0, tz: Number.isFinite(m.tz) ? m.tz : undefined, pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
+      timer: { phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft, pausedBy: this.pausedBy, round: this.round, startedBy: this.startedBy, roundMin: this.roundMin, savedAt: this.now() },
+      people: [...this.members.values()].slice(0, 40).map(m => ({ id: m.id, name: m.name, avatar: m.avatar, joinedAt: m.joinedAt, pos: m.pos, todayMin: m.todayMin || 0, level: m.level || 1, strict: !!m.strict, tag: m.tag || '', intent: m.intent || '', inRoundSince: m.inRoundSince || 0, vow: !!m.vow, broke: !!m.broke, hidden: !!m.hidden, phoneLocked: !!m.phoneLocked, awayMs: m.awayMs || 0, awaySince: m.awaySince || 0, tz: Number.isFinite(m.tz) ? m.tz : undefined, pic: m.pic || null, picture: m.picture || '', about: m.about || '' })),
     };
   }
   load(s) {
@@ -133,18 +153,19 @@ export class RoomCore {
     if (Array.isArray(s.board)) this.board = s.board.slice(0, 40);
     if (s.bans && typeof s.bans === 'object') this.bans = s.bans;
     this.locked = !!s.locked; this.allow = Array.isArray(s.allow) ? s.allow : [];
-    if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0 };
+    if (s.garden) this.garden = { plants: s.garden.plants || [], totalMin: s.garden.totalMin || 0, sessions: s.garden.sessions || 0, ...(s.garden.week ? { week: s.garden.week } : {}) };
     const tm = s.timer, t = this.now();
     // pick the round back up if the server was only gone for a little while
     // A focus round that ran out while the server was asleep still counts, so it is
     // picked back up and credited on the next tick, even hours later.
     if (tm && (tm.phase === 'focus' || tm.phase === 'break') && (tm.pausedLeft || tm.endsAt > t - 10 * 60000 || (tm.phase === 'focus' && tm.endsAt > t - 12 * 3600000 && (+tm.savedAt || 0) >= tm.endsAt - this.settings.focusMin * 30000))) {
-      Object.assign(this, { phase: tm.phase, breakKind: tm.breakKind === 'long' ? 'long' : 'short', endsAt: +tm.endsAt || 0, pausedLeft: +tm.pausedLeft || 0, pausedBy: String(tm.pausedBy || ''), round: Math.max(1, +tm.round || 1), startedBy: String(tm.startedBy || '') });
+      Object.assign(this, { phase: tm.phase, breakKind: tm.breakKind === 'long' ? 'long' : 'short', endsAt: +tm.endsAt || 0, pausedLeft: +tm.pausedLeft || 0, pausedBy: String(tm.pausedBy || ''), round: Math.max(1, +tm.round || 1), startedBy: String(tm.startedBy || ''), roundMin: +tm.roundMin || 0 });
       if (this.official && this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; }
       for (const p of Array.isArray(s.people) ? s.people.slice(0, 40) : []) {
         if (!p?.id || this.members.has(p.id)) continue;
         // seats are kept warm: they come back online when their app reconnects
-        this.members.set(p.id, { ...p, online: false, leftAt: t, status: 'here', blocked: new Set() });
+        // Only someone who had left before the server stopped is still "away" for that time.
+        this.members.set(p.id, { ...p, online: false, leftAt: t, awaySince: (p.hidden && p.awaySince) || t, status: 'here', blocked: new Set() });
       }
     } else if (tm?.round) this.round = Math.max(1, +tm.round || 1);
   }
@@ -158,14 +179,14 @@ export class RoomCore {
     return {
       id: this.id, name: this.name, theme: this.theme, settings: this.settings,
       phase: this.phase, breakKind: this.breakKind, endsAt: this.endsAt, pausedLeft: this.pausedLeft,
-      round: this.round, startedBy: this.startedBy, version: this.version, serverNow: this.now(),
+      roundMin: this.phase === 'focus' ? this.roundMin || this.settings.focusMin : 0, round: this.round, startedBy: this.startedBy, version: this.version, serverNow: this.now(),
       hostId: this.hostId, isPublic: this.isPublic, official: this.official, pausedBy: this.pausedBy, locked: this.locked,
       banned: Object.keys(this.bans).filter(id => this.isBanned(id)).slice(0, 30).map(id => ({ id, name: this.banNames?.[id] || 'Someone' })), board: this.board.filter(p => !p.hidden).slice(0, 30).map(({ reports, ...p }) => p),
-      garden: this.garden,
+      garden: { ...this.garden, week: weekOf(this.garden, this.now()) },
       arcade: { game: this.arcade, players: [...this.members.values()].filter(m => m.online && m.arcade).map(m => m.id) },
       members: [...this.members.values()].map(m => ({
         id: m.id, name: m.name, avatar: m.avatar, status: m.status, mood: m.mood,
-        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, tag: m.tag || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '',
+        pos: m.pos, online: m.online, todayMin: m.todayMin || 0, joinedAt: m.joinedAt, level: m.level || 1, intent: m.intent || '', strict: !!m.strict, vow: !!m.vow, broke: !!m.broke, phoneLocked: !!m.phoneLocked, tag: m.tag || '', pic: m.pic || null, picture: m.picture || '', about: m.about || '',
       })),
     };
   }
@@ -184,7 +205,7 @@ export class RoomCore {
   }
   remove(id, why) {
     const m = this.members.get(id); if (!m) return;
-    this.members.delete(id);
+    this.members.delete(id); this.gone.delete(id);
     this.allow = this.allow.filter(x => x !== id);
     this.emit('kick', { id, text: why });
     this.emit('fx', { kind: 'system', text: `${m.name} was removed from the world`, at: this.now() });
@@ -194,7 +215,9 @@ export class RoomCore {
   join(user) {
     if (this.canJoin(user.id)) return null;
     let m = this.members.get(user.id);
-    const fresh = !m;
+    const fresh = !m, t = this.now();
+    const left = this.gone.get(user.id); this.gone.delete(user.id);
+    if (!m && left && this.phase === 'focus' && (left.vow || left.broke || t - left.leftAt < BACK_SOON)) this.members.set(user.id, m = left);
     if (!m) {
       const r = rng(hashStr(user.id + this.id));
       m = { id: user.id, joinedAt: this.now(), pos: [ (r() - 0.5) * 6, (r() - 0.5) * 6 ], mood: '', todayMin: user.todayMin || 0 };
@@ -211,10 +234,10 @@ export class RoomCore {
     m.pic = user.pic || null; m.picture = user.picture || ''; m.about = clean(user.about, 60);
     m.blocked = new Set(Array.isArray(user.blocked) ? user.blocked.slice(0, 300) : []);
     if (!this.allow.includes(m.id)) this.allow.push(m.id);
-    if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, this.now() - m.awaySince); m.awaySince = 0; }
-    m.hidden = false;
+    if (user.strict != null) m.strict = !!user.strict;
     m.status = this.phase === 'focus' && !this.pausedLeft ? 'focusing' : 'here';
-    if (this.phase === 'focus' && !m.inRoundSince) m.inRoundSince = this.now();
+    // The connection dropping is not the same as leaving: the app says if it was open all along.
+    this.back(m, t, { stayed: (user.stayed && !m.hidden) || user.locked });
     if (!this.hostId && !this.official) this.hostId = m.id;
     if (fresh) this.emit('fx', { kind: 'system', text: `${m.name} joined the garden`, at: this.now() });
     // community worlds keep a round going whenever someone is there
@@ -230,6 +253,7 @@ export class RoomCore {
     if (!m) return;
     m.online = false;
     m.leftAt = this.now();
+    if (!m.awaySince) m.awaySince = m.leftAt;
     this.changed();
   }
 
@@ -237,6 +261,8 @@ export class RoomCore {
     const m = this.members.get(userId);
     if (!m) return;
     this.members.delete(userId);
+    const t = this.now();
+    if (this.phase === 'focus' && m.inRoundSince) this.gone.set(userId, { ...m, online: false, hidden: true, leftAt: t, awaySince: m.awaySince || t, phoneLocked: false });
     this.emit('fx', { kind: 'system', text: `${m.name} left the garden`, at: this.now() });
     this.changed();
   }
@@ -260,27 +286,73 @@ export class RoomCore {
     this.pausedBy = '';
     this.endsAt = this.now() + this.phaseLength();
     this.startedBy = by || '';
+    this.roundMin = phase === 'focus' ? this.settings.focusMin : 0;
+    this.gone.clear();
+    const t = this.now();
     for (const m of this.members.values()) {
       if (m.online) m.status = phase === 'focus' ? 'focusing' : 'break';
-      m.awayMs = 0; m.awaySince = m.hidden ? this.now() : 0; m.warned = false;
-      m.inRoundSince = phase === 'focus' && m.online ? this.now() : 0;
+      this.clean(m); m.awaySince = m.hidden || !m.online ? t : 0;
+      // Someone in strict mode who isn't looking hasn't promised anything yet. Their round begins when they're back.
+      if (phase === 'focus' && m.online && !(m.strict && m.hidden)) this.begin(m, t);
     }
   }
-  // how long someone has been out of the app this round
+
+  // --- strict mode --------------------------------------------------------
+  // A promise (`vow`) is made as your round begins. Being out of the app for more than
+  // 30 seconds in one go breaks it (`broke`), at that moment. A locked phone is fine: it
+  // isn't being used. A pause stops this clock too, and so does the end of the round.
+  clean(m) { Object.assign(m, { awayMs: 0, awaySince: 0, vow: false, broke: false, phoneLocked: false, inRoundSince: 0 }); }
+  begin(m, t) { m.inRoundSince = t; m.vow = !!m.strict; }
+  everyone() { return [...this.members.values(), ...this.gone.values()]; }
   // the longest single stretch away this round
-  awayFor(m, t = this.now()) { return Math.max(m.awayMs || 0, m.awaySince ? t - m.awaySince : 0); }
+  awayFor(m, t = this.now()) {
+    if (this.phase === 'focus' && !this.pausedLeft) t = Math.min(t, this.endsAt);
+    return Math.max(m.awayMs || 0, m.awaySince && !m.phoneLocked && !this.pausedLeft ? t - m.awaySince : 0);
+  }
+  back(m, t, { stayed = false } = {}) {
+    if (!stayed) m.awayMs = this.awayFor(m, t);
+    m.awaySince = 0; m.hidden = false; m.phoneLocked = false;
+    if (this.phase !== 'focus') return;
+    if (!m.inRoundSince) this.begin(m, t); else this.checkVow(m, t);
+  }
+  // One wilted plant each, however many rounds were left.
+  wilt(m, t) {
+    const plants = this.garden.plants;
+    if (plants.some(p => p.wilted && p.owner === m.id)) return false;
+    const r = rng(hashStr(this.id + m.id) + this.garden.sessions * 104729 + this.round), ang = r() * Math.PI * 2, rad = 2.4 + Math.sqrt(r()) * 3.4;
+    plants.push({ id: `w${t.toString(36)}-${m.id.slice(-4)}`, kind: 'tulip', x: +(Math.cos(ang) * rad).toFixed(2), z: +(Math.sin(ang) * rad).toFixed(2), g: 0.6, owner: m.id, color: m.avatar?.color || '#f2a65a', at: t, wilted: true });
+    return true;
+  }
+  checkVow(m, t) {
+    if (!m.vow || m.broke || !m.inRoundSince || this.awayFor(m, t) <= STRICT_GRACE) return false;
+    m.broke = true;
+    this.wilt(m, t);
+    this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(this.awayFor(m, t) / 1000), at: t });
+    this.emit('broke', { id: m.id, at: t });
+    return true;
+  }
+  // The iPhone says it was locked just after the app was left.
+  phoneLocked(id) {
+    const m = this.members.get(id), t = this.now();
+    if (!m || !m.awaySince || this.checkVow(m, t)) return;
+    m.awayMs = this.awayFor(m, t); m.awaySince = 0; m.phoneLocked = true;
+    this.changed();
+  }
 
   // A finished round: every plant grows, and each person plants a new one.
-  grow(present, minutes) {
+  grow(present, minutes, at = this.now()) {
+    const w = this.garden.week = { ...weekOf(this.garden, this.now()) };
+    if (weekKey(at) === w.k) w.min += minutes * present.length;
+    if (!w.hit && w.min >= w.goal) { w.hit = true; w.won++; if (!this.official) this.emit('fx', { kind: 'weekGoal', goal: w.goal, won: w.won, at: this.now() }); }
     this.garden.totalMin += minutes * present.length;
     this.garden.sessions += 1;
     const r = rng(hashStr(this.id) + this.garden.sessions * 7919);
     // every plant grows, and each person present plants a new seedling
-    for (const p of this.garden.plants) p.g = Math.min(1, +(p.g + 0.25).toFixed(2));
+    for (const p of this.garden.plants) if (!p.wilted) p.g = Math.min(1, +(p.g + 0.25).toFixed(2));
     for (const m of present) {
-      if (this.garden.plants.length >= 60) {
+      if (this.garden.plants.filter(p => !p.wilted).length >= 60) {
         // garden is full: help the smallest plant instead
-        const small = this.garden.plants.reduce((a, b) => (a.g <= b.g ? a : b));
+        const small = this.garden.plants.filter(p => !p.wilted).reduce((a, b) => (a.g <= b.g ? a : b));
         small.g = Math.min(1, small.g + 0.5);
         continue;
       }
@@ -296,7 +368,7 @@ export class RoomCore {
 
   // Someone deleted their account: nothing of theirs stays behind.
   forget(id) {
-    this.members.delete(id);
+    this.members.delete(id); this.gone.delete(id);
     const d = forgetPerson(this.save(), id);
     this.board = d.board; this.garden = d.garden; this.allow = d.allow; this.bans = d.bans; this.hostId = d.hostId;
     delete this.reports[id]; if (this.banNames) delete this.banNames[id];
@@ -304,22 +376,21 @@ export class RoomCore {
   }
 
   finishFocus() {
-    const minutes = this.settings.focusMin;
+    const minutes = this.roundMin || this.settings.focusMin;
     const t = this.now();
-    // strict mode: leaving the app for more than 30 seconds in one go wilts your sprout this round
-    const wilted = [...this.members.values()].filter(m => m.strict && m.inRoundSince && (this.awayFor(m, t) > STRICT_GRACE || (!m.online && t - (m.leftAt || t) > STRICT_GRACE)));
-    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(Math.max(this.awayFor(m, t), m.online ? 0 : t - (m.leftAt || t)) / 1000), at: t });
-    // Everyone who was part of this round counts, even if their phone locked or
-    // they stepped away (gentle and steady focus). Joining for the last few
-    // minutes doesn't, and strict mode asks you to stay.
+    for (const m of this.everyone()) this.checkVow(m, t);
+    // Everyone who was part of this round counts, even if their phone locked or they
+    // stepped away (gentle and steady focus). Joining for the last few minutes doesn't,
+    // and neither does a broken strict promise.
     const len = minutes * 60000;
-    const present = [...this.members.values()].filter(m => !wilted.includes(m) && m.inRoundSince && t - m.inRoundSince >= Math.min(len * 0.5, len - 60000) && (m.online || !m.strict));
+    const present = [...this.members.values()].filter(m => !m.broke && m.inRoundSince && t - m.inRoundSince >= Math.min(len * 0.5, len - 60000));
     if (!present.length) { this.emit('fx', { kind: 'system', text: 'The round ended with nobody here, so the garden waited.', at: t }); return; }
     this.grow(present, minutes);
+    for (const m of present) if (m.vow) reviveIn(this.garden, m.id);
     for (const m of present) m.todayMin = (m.todayMin || 0) + minutes;
     for (const m of present) m.intent = '';
     for (const m of this.members.values()) m.inRoundSince = 0;
-    this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id, strict: present.filter(m => m.strict).map(m => m.id), tags: Object.fromEntries(present.map(m => [m.id, m.tag || ''])) });
+    this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id, strict: present.filter(m => m.vow).map(m => m.id), tags: Object.fromEntries(present.map(m => [m.id, m.tag || ''])) });
     this.emit('fx', { kind: 'system', text: `Focus round done. ${present.length > 1 ? `${present.length} of you` : 'You'} grew the garden.`, at: this.now(), chime: 'done' });
   }
 
@@ -361,6 +432,7 @@ export class RoomCore {
       }
     }
     if (this.official && this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; dirty = true; }
+    if (this.phase === 'focus' && !this.pausedLeft) for (const m of this.everyone()) if (m.hidden && this.checkVow(m, t)) dirty = true;
     if ((this.phase === 'focus' || this.phase === 'break') && !this.pausedLeft && t >= this.endsAt) {
       this.advance('timer');
       dirty = true;
@@ -500,10 +572,10 @@ export class RoomCore {
         if (this.phase === 'idle') { this.startPhase('focus', m.name); this.emit('fx', { kind: 'system', text: `${m.name} started a focus round`, at: t, chime: 'start' }); this.changed(); }
         break;
       case 'pause':
-        if (this.phase !== 'idle' && !this.pausedLeft) { this.pausedLeft = Math.max(1000, this.endsAt - t); this.pausedBy = m.name; this.emit('fx', { kind: 'paused', from: m.id, name: m.name, text: `${m.name} paused the timer for everyone`, at: t }); this.changed(); }
+        if (this.phase !== 'idle' && !this.pausedLeft) { for (const x of this.everyone()) { x.awayMs = this.awayFor(x, t); x.awaySince = 0; } this.pausedLeft = Math.max(1000, this.endsAt - t); this.pausedBy = m.name; this.emit('fx', { kind: 'paused', from: m.id, name: m.name, text: `${m.name} paused the timer for everyone`, at: t }); this.changed(); }
         break;
       case 'resume':
-        if (this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; this.pausedBy = ''; this.emit('fx', { kind: 'resumed', from: m.id, name: m.name, text: `${m.name} resumed the timer`, at: t }); this.changed(); }
+        if (this.pausedLeft) { this.endsAt = t + this.pausedLeft; this.pausedLeft = 0; this.pausedBy = ''; for (const x of this.everyone()) x.awaySince = x.hidden || !x.online ? t : 0; this.emit('fx', { kind: 'resumed', from: m.id, name: m.name, text: `${m.name} resumed the timer`, at: t }); this.changed(); }
         break;
       case 'skip':
         if (this.phase !== 'idle') {
@@ -515,8 +587,8 @@ export class RoomCore {
         }
         break;
       case 'reset':
-        this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; this.pausedBy = ''; this.round = 1; this.breakKind = 'short'; this.arcade = null;
-        for (const x of this.members.values()) if (x.online) x.status = 'here';
+        this.phase = 'idle'; this.endsAt = 0; this.pausedLeft = 0; this.pausedBy = ''; this.round = 1; this.breakKind = 'short'; this.arcade = null; this.roundMin = 0; this.gone.clear();
+        for (const x of this.members.values()) { this.clean(x); if (x.online) x.status = 'here'; }
         this.emit('fx', { kind: 'system', text: `${m.name} reset the timer`, at: t });
         this.changed();
         break;
@@ -548,7 +620,12 @@ export class RoomCore {
         this.changed();
         break;
       case 'strict':
-        m.strict = !!msg.on; this.changed();
+        m.strict = !!msg.on;
+        if (this.phase === 'focus' && !m.broke && m.inRoundSince && t - m.inRoundSince <= MIND_CHANGE) m.vow = m.strict;
+        this.changed();
+        break;
+      case 'weekGoal':
+        if (WEEK_GOALS.includes(msg.min) && !this.official) { const w = this.garden.week = { ...weekOf(this.garden, t), goal: msg.min }; w.hit = w.min >= w.goal; this.changed(); }
         break;
       case 'tag':
         m.tag = TAGS.some(x => x.id === msg.tag) ? msg.tag : ''; this.changed();
@@ -557,11 +634,8 @@ export class RoomCore {
         m.mood = clean(msg.mood, 4); this.changed();
         break;
       case 'away': // tab hidden or back
-        if (!!msg.away !== !!m.hidden) {
-          if (msg.away) m.awaySince = t;
-          else if (m.awaySince) { m.awayMs = Math.max(m.awayMs || 0, t - m.awaySince); m.awaySince = 0; }
-        }
-        m.hidden = !!msg.away;
+        if (!msg.away) this.back(m, t, { stayed: !!msg.locked });
+        else if (!m.hidden) { m.hidden = true; m.awaySince = t; }
         if (this.phase === 'focus') { m.status = msg.away ? 'away' : 'focusing'; this.changed(); }
         break;
       case 'move': {
@@ -650,6 +724,7 @@ export class RoomCore {
 
 // After a finished round: add minutes and XP, check milestones and unlocks.
 export function creditRound(stats, { minutes, groupSize, day, localHour, strict = false, tag = '', uid = '' }) {
+  openNest(stats); // before anything is earned, so pets from earlier levels stay
   const fromLevel = levelFromXp(stats.xp || 0), fromBadges = [...(stats.badges || [])];
   addFocus(stats, minutes, day);
   stats.xp = (stats.xp || 0) + xpFor(minutes, groupSize);
