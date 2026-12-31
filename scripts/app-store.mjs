@@ -5,9 +5,10 @@
 //   node scripts/app-store.mjs key FILE   writes the key file for Xcode
 //   node scripts/app-store.mjs builds     lists the newest TestFlight builds
 //   node scripts/app-store.mjs testers    lets everyone on the team test every build in TestFlight
+//   node scripts/app-store.mjs page       fills in the App Store page as a draft, from mobile/store
 //   node scripts/app-store.mjs link       makes the public TestFlight link and asks Apple to review the newest build
 import crypto from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const APP_ID = 'com.bloomodoro.worlds', APP_NAME = 'Bloomodoro Worlds';
@@ -43,7 +44,7 @@ async function apple(path, body, method = body ? 'POST' : 'GET') {
   const res = await fetch('https://api.appstoreconnect.apple.com/v1/' + path, {
     method,
     headers: { authorization: 'Bearer ' + token(), 'content-type': 'application/json' },
-    body: body && JSON.stringify(body),
+    body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => ({}));
@@ -164,15 +165,98 @@ async function link() {
   console.log(`Build ${build.attributes.version} for everyone: ${await state()}`);
 }
 
+// One text box from a file in mobile/store: the first ``` block under a heading that starts like this.
+export function box(file, heading) {
+  const at = file.replace(/\r/g, '').split('\n## ').find(p => p.startsWith(heading));
+  const text = at?.match(/\n```\n([\s\S]*?)\n```/)?.[1];
+  if (!text) throw new Error(`There is no "${heading}" box.`);
+  return text;
+}
+
+// Fills in the App Store page as a draft. What the owner already wrote stays, and nothing is sent to
+// review. Prices, the age rating, the privacy answers and agreements are the owner's to decide.
+async function page() {
+  const app = await findApp(), lang = app.attributes.primaryLocale, dir = new URL('../mobile/store/', import.meta.url);
+  const listing = readFileSync(new URL('listing.md', dir), 'utf8'), answers = readFileSync(new URL('answers.md', dir), 'utf8'), site = 'https://bloomodoro-worlds.onrender.com/';
+  const names = o => Object.keys(o).join(', ') || 'nothing, it was filled in already';
+  const empty = (old, want) => Object.fromEntries(Object.entries(want).filter(([k]) => old?.[k] == null || old[k] === ''));
+  const patch = (type, id, attributes, relationships) => apple(`${type}/${id}`, { data: { type, id, ...(attributes && { attributes }), ...(relationships && { relationships }) } }, 'PATCH');
+  const OPEN = ['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY'];
+  const version = (await apple(`apps/${app.id}/appStoreVersions?filter[platform]=IOS&limit=20`)).data.find(v => OPEN.includes(v.attributes.appStoreState));
+  if (!version) throw new Error('There is no version that can still be changed.');
+  console.log(`Version ${version.attributes.versionString}: ${version.attributes.appStoreState}`);
+
+  // Name line, privacy link and categories
+  const info = (await apple(`apps/${app.id}/appInfos?include=primaryCategory,secondaryCategory`)).data.find(i => OPEN.includes(i.attributes.appStoreState));
+  if (info) {
+    const loc = (await apple(`appInfos/${info.id}/appInfoLocalizations`)).data.find(l => l.attributes.locale === lang);
+    const add = empty(loc.attributes, { subtitle: box(listing, 'Subtitle'), privacyPolicyUrl: site + 'privacy.html' });
+    if (Object.keys(add).length) await patch('appInfoLocalizations', loc.id, add);
+    console.log(`App information, added: ${names(add)}`);
+    const rel = {}; for (const [k, id] of [['primaryCategory', 'PRODUCTIVITY'], ['secondaryCategory', 'LIFESTYLE']]) if (!info.relationships?.[k]?.data) rel[k] = { data: { type: 'appCategories', id } };
+    if (Object.keys(rel).length) await patch('appInfos', info.id, null, rel);
+    console.log(`Categories, added: ${names(rel)}`);
+    const age = (await apple(`appInfos/${info.id}/ageRatingDeclaration`)).data?.attributes || {};
+    console.log(`Age rating questions still empty: ${Object.entries(age).filter(([k, v]) => v === null && !/override|url|kids|grac/i.test(k)).length}`);
+  }
+
+  // Texts
+  const loc = (await apple(`appStoreVersions/${version.id}/appStoreVersionLocalizations`)).data.find(l => l.attributes.locale === lang);
+  const add = empty(loc.attributes, { description: box(listing, 'Description'), keywords: box(listing, 'Keywords'), promotionalText: box(listing, 'Promotional'), supportUrl: site + 'terms.html' });
+  if (Object.keys(add).length) await patch('appStoreVersionLocalizations', loc.id, add);
+  console.log(`Page texts, added: ${names(add)}`);
+
+  // Review notes. The contact is the one the owner gave for TestFlight.
+  const beta = (await apple(`apps/${app.id}/betaAppReviewDetail`)).data.attributes, detail = (await apple(`appStoreVersions/${version.id}/appStoreReviewDetail`).catch(() => ({}))).data;
+  const want = { notes: box(answers, 'Review notes'), ...Object.fromEntries(['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].filter(k => beta[k]).map(k => [k, beta[k]])) };
+  const more = { ...empty(detail?.attributes, want), demoAccountRequired: false };
+  if (detail) await patch('appStoreReviewDetails', detail.id, more);
+  else await apple('appStoreReviewDetails', { data: { type: 'appStoreReviewDetails', attributes: more, relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: version.id } } } } });
+  console.log(`Review details, added: ${names(more)}`);
+
+  // The newest finished build
+  const build = (await apple(`builds?filter[app]=${app.id}&filter[processingState]=VALID&filter[expired]=false&sort=-uploadedDate&limit=1`)).data[0];
+  if (build) { await patch('appStoreVersions', version.id, null, { build: { data: { type: 'builds', id: build.id } } }); console.log(`Build: ${build.attributes.version}`); }
+
+  // Pictures and the video. Only our own earlier uploads are replaced, never ones the owner added.
+  const send = async (kind, setId, folder, name, extra = {}) => {
+    const file = readFileSync(new URL(`${folder}/${name}`, dir));
+    const made = (await apple(kind, { data: { type: kind, attributes: { fileName: name, fileSize: file.length, ...extra }, relationships: { [kind.replace(/s$/, 'Set')]: { data: { type: kind.replace(/s$/, 'Sets'), id: setId } } } } })).data;
+    for (const op of made.attributes.uploadOperations) {
+      const res = await fetch(op.url, { method: op.method, headers: Object.fromEntries(op.requestHeaders.map(h => [h.name, h.value])), body: file.subarray(op.offset, op.offset + op.length), signal: AbortSignal.timeout(120000) });
+      if (!res.ok) throw new Error(`${name}: the upload stopped (${res.status})`);
+    }
+    await patch(kind, made.id, { uploaded: true, sourceFileChecksum: crypto.createHash('md5').update(file).digest('hex') });
+    return made.id;
+  };
+  for (const [kind, folder, field, sizes] of [['appScreenshots', 'screenshots', 'screenshotDisplayType', { 6.9: 'APP_IPHONE_67', 6.3: 'APP_IPHONE_61' }], ['appPreviews', 'preview', 'previewType', { 6.9: 'IPHONE_67' }]]) {
+    const setType = kind.replace(/s$/, 'Sets'), sets = (await apple(`appStoreVersionLocalizations/${loc.id}/${setType}`)).data;
+    for (const [size, type] of Object.entries(sizes)) {
+      const files = readdirSync(new URL(folder, dir)).filter(f => f.startsWith(size)).sort();
+      const set = sets.find(x => x.attributes[field] === type) || (await apple(setType, { data: { type: setType, attributes: { [field]: type }, relationships: { appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: loc.id } } } } })).data;
+      const old = (await apple(`${setType}/${set.id}/${kind}`)).data;
+      if (old.some(x => !files.includes(x.attributes.fileName))) { console.log(`${type} ${folder}: left alone, there are other files there`); continue; }
+      const same = old.length === files.length && old.every(x => x.attributes.fileSize === readFileSync(new URL(`${folder}/${x.attributes.fileName}`, dir)).length && x.attributes.assetDeliveryState?.state !== 'FAILED');
+      if (same) { console.log(`${type} ${folder}: ${old.map(x => x.attributes.assetDeliveryState?.state).join(', ')}`); continue; }
+      for (const x of old) await apple(`${kind}/${x.id}`, null, 'DELETE');
+      const ids = []; for (const f of files) ids.push(await send(kind, set.id, folder, f, kind === 'appPreviews' ? { mimeType: 'video/mp4', previewFrameTimeCode: '00:00:09:00' } : {}));
+      if (ids.length > 1) await apple(`${setType}/${set.id}/relationships/${kind}`, { data: ids.map(id => ({ type: kind, id })) }, 'PATCH');
+      console.log(`${type} ${folder}: sent ${ids.length}`);
+    }
+  }
+  console.log(`Copyright: ${version.attributes.copyright ? 'filled in' : 'EMPTY, only the owner can say'}`);
+  console.log('Nothing was sent to review.');
+}
+
 // Writes the key in the layout Xcode expects, readable only by this user.
 async function key() {
   if (!process.argv[3]) throw new Error('Say where to write the key.');
   writeFileSync(process.argv[3], readKey(need('ASC_PRIVATE_KEY')).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
 
-const jobs = { register, builds, testers, link, key };
+const jobs = { register, builds, testers, link, key, page };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = jobs[process.argv[2]];
-  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|testers|link|key'); process.exit(1); }
+  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|testers|link|key|page'); process.exit(1); }
   job().catch(e => { console.error(e.message); process.exit(1); });
 }

@@ -23,3 +23,12 @@ test('the server reads its Apple key the same forgiving way', () => {
   assert.equal(appleAccess({ ...ids, privateKey: '' }), null);
   assert.throws(() => appleAccess({ ...ids, privateKey: 'nope' }), /APPLE_SIGNIN_KEY is not/);
 });
+
+test('every App Store text is there and fits Apple’s limits', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs'), { box } = await import('../scripts/app-store.mjs');
+  const listing = readFileSync('mobile/store/listing.md', 'utf8'), answers = readFileSync('mobile/store/answers.md', 'utf8');
+  for (const [name, max] of [['Name', 30], ['Subtitle', 30], ['Promotional', 170], ['Keywords', 100], ['Description', 4000]]) { const n = box(listing, name).length; assert.ok(n > 5 && n <= max, `${name}: ${n} of ${max}`); }
+  assert.ok(box(answers, 'Review notes').length <= 4000);
+  assert.throws(() => box(listing, 'Missing'));
+  for (const size of ['6.9', '6.3']) assert.equal(readdirSync('mobile/store/screenshots').filter(f => f.startsWith(size)).length, 6);
+});
