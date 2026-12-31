@@ -121,7 +121,7 @@ export class DemoConnection {
   async redeem() { throw new Error('Codes for other devices work in the real app, not this preview.'); }
   async myWorlds() { let d = null; try { d = JSON.parse(this.store.get('fg.demoRoom')); } catch {} return d ? [{ id: d.id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: true, online: 0 }] : []; }
   async worlds() { return COMMUNITY.map(w => ({ ...w, online: 3 + w.name.length % 9, focusing: 2 + w.name.length % 5, totalMin: 4000 })); }
-  async enablePush() { throw new Error('Alerts work once you open the real app from your Home Screen.'); }
+  async enablePush() { throw new Error('Alerts work in the real app, not this preview.'); }
   async disablePush() {}
   setGoal(min) { this.user.stats.goal = Math.round(min); this.saveUser(); this.fire('stats', this.user.stats); }
   reflect(feel) { const f = this.user.stats.feel ||= { great: 0, okay: 0, meh: 0 }; f[feel] = (f[feel] || 0) + 1; this.saveUser(); }

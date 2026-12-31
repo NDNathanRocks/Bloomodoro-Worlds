@@ -2,6 +2,6 @@
   "appId": "com.bloomodoro.worlds",
   "appName": "Bloomodoro",
   "webDir": "www",
-  "backgroundColor": "#f3d9c6",
+  "backgroundColor": "#fff0f4",
   "ios": { "contentInset": "never", "scrollEnabled": false }
 }

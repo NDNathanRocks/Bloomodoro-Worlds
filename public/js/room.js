@@ -69,6 +69,15 @@ const HOST_ONLY = new Set(['start', 'pause', 'resume', 'skip', 'reset', 'setting
 export const MAX_MEMBERS = 16, MAX_MEMBERS_OPEN = 40;
 const REPORTS_TO_REMOVE = 3, REPORT_WINDOW = 30 * 60000, REMOVE_FOR = 60 * 60000;
 
+// The same for a saved world: their name, posts and look go, the plants stay for everyone else.
+export function forgetPerson(d, id) {
+  const { [id]: _, ...bans } = d.bans || {};
+  return { ...d, bans, hostId: d.hostId === id ? '' : d.hostId, allow: (d.allow || []).filter(x => x !== id), people: (d.people || []).filter(p => p.id !== id),
+    timer: d.timer && { ...d.timer, startedBy: '', pausedBy: '' },
+    board: (d.board || []).filter(p => p.uid !== id).map(p => ({ ...p, cheers: (p.cheers || []).filter(x => x !== id), reports: (p.reports || []).filter(x => x !== id) })),
+    garden: d.garden && { ...d.garden, plants: (d.garden.plants || []).map(p => p.owner === id ? { ...p, id: p.id.replace(id.slice(-4), 'gone'), owner: 'garden' } : p) } };
+}
+
 export class RoomCore {
   constructor({ id, name, theme, now = Date.now, saved = null, hostId = '', isPublic = false, official = null }) {
     this.now = now;
@@ -261,18 +270,8 @@ export class RoomCore {
   // the longest single stretch away this round
   awayFor(m, t = this.now()) { return Math.max(m.awayMs || 0, m.awaySince ? t - m.awaySince : 0); }
 
-  finishFocus() {
-    const minutes = this.settings.focusMin;
-    const t = this.now();
-    // strict mode: leaving the app for more than 30 seconds in one go wilts your sprout this round
-    const wilted = [...this.members.values()].filter(m => m.strict && m.inRoundSince && (this.awayFor(m, t) > STRICT_GRACE || (!m.online && t - (m.leftAt || t) > STRICT_GRACE)));
-    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(Math.max(this.awayFor(m, t), m.online ? 0 : t - (m.leftAt || t)) / 1000), at: t });
-    // Everyone who was part of this round counts, even if their phone locked or
-    // they stepped away (gentle and steady focus). Joining for the last few
-    // minutes doesn't, and strict mode asks you to stay.
-    const len = minutes * 60000;
-    const present = [...this.members.values()].filter(m => !wilted.includes(m) && m.inRoundSince && t - m.inRoundSince >= Math.min(len * 0.5, len - 60000) && (m.online || !m.strict));
-    if (!present.length) { this.emit('fx', { kind: 'system', text: 'The round ended with nobody here, so the garden waited.', at: t }); return; }
+  // A finished round: every plant grows, and each person plants a new one.
+  grow(present, minutes) {
     this.garden.totalMin += minutes * present.length;
     this.garden.sessions += 1;
     const r = rng(hashStr(this.id) + this.garden.sessions * 7919);
@@ -290,10 +289,34 @@ export class RoomCore {
         id: `${this.garden.sessions}-${m.id.slice(-4)}-${Math.floor(r() * 1e4)}`,
         kind: PLANT_KINDS[Math.floor(r() * PLANT_KINDS.length)],
         x: +(Math.cos(ang) * rad).toFixed(2), z: +(Math.sin(ang) * rad).toFixed(2),
-        g: 0.25, owner: m.id, color: m.avatar.color, at: this.now(),
+        g: 0.25, owner: m.id, color: m.avatar?.color || m.color || '#f2a65a', at: this.now(),
       });
-      m.todayMin = (m.todayMin || 0) + minutes;
     }
+  }
+
+  // Someone deleted their account: nothing of theirs stays behind.
+  forget(id) {
+    this.members.delete(id);
+    const d = forgetPerson(this.save(), id);
+    this.board = d.board; this.garden = d.garden; this.allow = d.allow; this.bans = d.bans; this.hostId = d.hostId;
+    delete this.reports[id]; if (this.banNames) delete this.banNames[id];
+    if (this.arcade?.players.includes(id)) this.arcade = null;
+  }
+
+  finishFocus() {
+    const minutes = this.settings.focusMin;
+    const t = this.now();
+    // strict mode: leaving the app for more than 30 seconds in one go wilts your sprout this round
+    const wilted = [...this.members.values()].filter(m => m.strict && m.inRoundSince && (this.awayFor(m, t) > STRICT_GRACE || (!m.online && t - (m.leftAt || t) > STRICT_GRACE)));
+    for (const m of wilted) this.emit('fx', { kind: 'wilted', to: m.id, secs: Math.round(Math.max(this.awayFor(m, t), m.online ? 0 : t - (m.leftAt || t)) / 1000), at: t });
+    // Everyone who was part of this round counts, even if their phone locked or
+    // they stepped away (gentle and steady focus). Joining for the last few
+    // minutes doesn't, and strict mode asks you to stay.
+    const len = minutes * 60000;
+    const present = [...this.members.values()].filter(m => !wilted.includes(m) && m.inRoundSince && t - m.inRoundSince >= Math.min(len * 0.5, len - 60000) && (m.online || !m.strict));
+    if (!present.length) { this.emit('fx', { kind: 'system', text: 'The round ended with nobody here, so the garden waited.', at: t }); return; }
+    this.grow(present, minutes);
+    for (const m of present) m.todayMin = (m.todayMin || 0) + minutes;
     for (const m of present) m.intent = '';
     for (const m of this.members.values()) m.inRoundSince = 0;
     this.emit('focusDone', { minutes, members: present.map(m => m.id), groupSize: present.length, roomId: this.id, strict: present.filter(m => m.strict).map(m => m.id), tags: Object.fromEntries(present.map(m => [m.id, m.tag || ''])) });
@@ -410,6 +433,7 @@ export class RoomCore {
       const key = r.text.toLowerCase();
       if (m.lastText === key && t - (m.lastTextAt || 0) < 60000) return deny('You just sent that.');
       m.sent.push(t); m.lastText = key; m.lastTextAt = t;
+      m.said = [...(m.said || []), r.text].slice(-10); // only in memory, and only looked at if someone reports them
     }
     return r.text;
   }
@@ -459,7 +483,7 @@ export class RoomCore {
         p.reports = [...new Set([...(p.reports || []), m.id])];
         // three reports, or the host, takes a post down
         if (p.reports.length >= 3 || m.id === this.hostId) { p.hidden = true; this.changed(); }
-        this.emit('fx', { kind: 'denied', to: m.id, at: t, text: 'Thanks. We’ll hide it if others report it too.' });
+        this.emit('fx', { kind: 'denied', to: m.id, at: t, text: 'Thanks for telling us. It’s hidden for you, and we’ll take a look.' });
         break;
       }
       case 'deletePost': {

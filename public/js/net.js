@@ -1,6 +1,10 @@
 // Connection layer. "live" talks to the Focus Garden server over Socket.IO.
+// "offline" (offline.js) runs your own world on the device until you're connected again.
 // "demo" runs the same room logic inside the page with a few pretend friends,
 // so the app can be tried anywhere, even with no server.
+
+import { OfflineConnection, rememberMe, recallMe, isLocal, rememberRoom, forgetAll, sendRounds } from './offline.js';
+import { native } from './native.js';
 
 const TOKEN_KEY = 'fg.token';
 // On the website the server is wherever the page came from. The iPhone app carries
@@ -23,19 +27,41 @@ class Emitter {
   fire(ev, data) { for (const fn of this.handlers[ev] || []) fn(data); }
 }
 
-export async function createConnection() {
-  const forceDemo = new URLSearchParams(location.search).has('demo');
-  if (!forceDemo) {
-    try {
-      const res = await fetch(SERVER + '/api/config', { cache: 'no-store' });
-      if (res.ok) {
-        const config = await res.json();
-        if (config.live) return new LiveConnection(config);
-      }
-    } catch {}
+// Asks the server for its settings. It may be asleep, and then the first answer takes a while.
+// 'none' means this page isn't on a Bloomodoro server at all.
+export async function askServer(ms = 25000) {
+  const res = await fetch(SERVER + '/api/config', { cache: 'no-store', signal: AbortSignal.timeout(ms) });
+  if (res.status >= 500 || res.status === 429) throw new Error('busy');
+  const config = res.ok ? await res.json().catch(() => null) : null;
+  return config?.live ? config : 'none';
+}
+const nap = ms => new Promise(r => setTimeout(r, ms));
+async function findServer() {
+  const until = Date.now() + 75000;
+  for (let quick = 0; Date.now() < until; await nap(1500)) {
+    if (navigator.onLine === false) return null;
+    const t = Date.now();
+    try { return await askServer(); }
+    // A sleeping server keeps you waiting. An answer of "no" straight away, a few times
+    // over, means there is no way through right now.
+    catch { if (Date.now() - t < 3000 && ++quick >= 3) return null; }
   }
-  const { DemoConnection } = await import('./demo.js');
-  return new DemoConnection(Emitter, store);
+  return null;
+}
+
+// `onSlow` is told when the server is taking its time, with a way to start offline instead.
+export async function createConnection({ onSlow } = {}) {
+  const demo = async () => { const { DemoConnection } = await import('./demo.js'); return new DemoConnection(Emitter, store); };
+  if (new URLSearchParams(location.search).has('demo') || (IN_APP && !SERVER)) return demo();
+  let config = null, skip = false;
+  try { skip = !!sessionStorage.getItem('fg.goOffline'); sessionStorage.removeItem('fg.goOffline'); } catch {}
+  if (!skip) {
+    let timer;
+    config = await Promise.race([findServer(), new Promise(ok => { timer = setTimeout(() => onSlow?.(() => ok(null)), 4000); })]);
+    clearTimeout(timer);
+  }
+  if (config === 'none') return demo();
+  return config ? new LiveConnection(config) : new OfflineConnection(Emitter, store);
 }
 
 class LiveConnection extends Emitter {
@@ -65,15 +91,23 @@ class LiveConnection extends Emitter {
     const data = await res.json().catch(() => ({}));
     if (res.status === 429) throw new Error(data.error || 'That was a lot at once. Please wait a moment and try again.');
     if (res.status >= 500) throw new Error('Something went wrong on Bloomodoro’s side. Please try again in a moment.');
-    if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: res.status });
     return data;
   }
 
   async restore() {
-    if (!this.token) return null;
-    try { this.user = (await this.api('/api/me')).user; return this.user; }
-    catch { return null; }
+    const known = recallMe(store);
+    if (!this.token) {
+      // Someone who started offline gets a real account the first time they're online.
+      if (isLocal(known)) { try { return await this.signInGuest(known.name); } catch {} }
+      return null;
+    }
+    try { this.setUser((await this.api('/api/me')).user); return this.user; }
+    // Only a clear "no" signs you out. A bad line doesn't.
+    catch (e) { return e.status === 401 ? null : (this.user = known); }
   }
+  setUser(u) { this.user = u; rememberMe(store, u); }
+  sendOffline() { return sendRounds(store, this).then(r => { if (r) { this.setUser(r.user); this.fire('stats', r.user.stats); } return r; }); }
 
   async signInGuest(name, extra = {}) {
     const d = await this.api('/api/auth/guest', { name, token: this.token, ...extra });
@@ -87,16 +121,26 @@ class LiveConnection extends Emitter {
     return this.user;
   }
 
+  // Apple and Google, through the iPhone's own sign-in screens. Null means they changed their mind.
+  async signInWith(who) {
+    let got;
+    try { got = await native(who === 'apple' ? 'signInApple' : 'signInGoogle', { clientId: this.config.googleIosClientId || '' }); }
+    catch (e) { if (e?.code === 'CANCELLED') return null; throw new Error(`Signing in with ${who === 'apple' ? 'Apple' : 'Google'} didn’t work. Please try again.`); }
+    this.setSession(await this.api('/api/auth/' + who, { ...got, guestToken: this.token }));
+    return this.user;
+  }
+  async block(id, on) { this.setUser((await this.api('/api/block', { id, on })).user); return this.user; }
+
   async linkCode() { return this.api('/api/auth/linkcode', {}); }
   async redeem(code) { const d = await this.api('/api/auth/redeem', { code }); this.setSession(d); return this.user; }
   setSession(d) {
-    this.token = d.token; this.user = d.user;
+    this.token = d.token; this.setUser(d.user);
     store.set(TOKEN_KEY, d.token);
     if (this.socket) { this.socket.disconnect(); this.socket = null; }
   }
 
   signOut() {
-    store.del(TOKEN_KEY);
+    store.del(TOKEN_KEY); forgetAll(store);
     this.token = null; this.user = null;
     if (this.socket) this.socket.disconnect();
     this.socket = null;
@@ -115,10 +159,10 @@ class LiveConnection extends Emitter {
     });
     s.on('disconnect', () => this.fire('link', 'offline'));
     s.io.on('reconnect_attempt', () => this.fire('link', 'reconnecting'));
-    s.on('state', st => this.fire('state', st));
+    s.on('state', st => this.gotState(st));
     s.on('fx', fx => this.fire('fx', fx));
     s.on('move', mv => this.fire('move', mv));
-    s.on('stats', st => this.fire('stats', st));
+    s.on('stats', st => this.gotStats(st));
     s.on('progress', pr => this.fire('progress', pr));
     s.on('friends', f => this.fire('friends', f));
     s.on('friendRequest', f => this.fire('friendRequest', f));
@@ -177,9 +221,17 @@ class LiveConnection extends Emitter {
     this.roomId = roomId; this.profile = profile;
     const r = await this.ask('join', { roomId, ...profile, tz: new Date().getTimezoneOffset() });
     if (!r || r.error) { if (this.roomId === roomId) this.roomId = null; throw new Error(r?.error || 'Couldn’t open that world. Please try again.'); }
-    this.fire('state', r.state);
-    this.fire('stats', r.stats);
+    this.gotState(r.state, true);
+    this.gotStats(r.stats);
     return r;
+  }
+
+  gotStats(st) { if (this.user) this.setUser({ ...this.user, stats: st }); this.fire('stats', st); }
+  // Keep a copy of your own world now and then, so it's there when you're offline.
+  gotState(st, now = false) {
+    const mark = [st.id, st.name, st.theme, st.garden?.sessions, st.settings?.focusMin].join('|');
+    if (now || mark !== this.kept) { this.kept = mark; rememberRoom(store, st, this.user?.id); }
+    this.fire('state', st);
   }
 
   leave() { this.socket?.emit('leave'); this.roomId = null; }
@@ -188,7 +240,7 @@ class LiveConnection extends Emitter {
   tutorialDone() { this.socket?.emit('tutorialDone'); }
   friend(action, id) { this.socket?.emit('friend:' + action, id); }
   async friends() { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friends:get', null, (err, v) => r(err ? { friends: [], requests: [] } : v))); }
-  async saveProfile(data) { const d = await this.api('/api/profile', data); this.user = d.user; return d.user; }
+  async saveProfile(data) { const d = await this.api('/api/profile', data); this.setUser(d.user); return d.user; }
   async deleteAccount() { if (this.socket) { this.socket.io.opts.reconnection = false; this.socket.disconnect(); } await this.api('/api/account/delete', {}); this.signOut(); }
   async friendCode(code) { const s = await this.ensureSocket(); return new Promise(r => s.timeout(6000).emit('friend:code', code, (err, v) => r(err ? { error: 'Couldn’t reach the server. Try again.' } : v))); }
   async inviteFriend(id) { try { return await this.ask('friend:invite', id, 6000); } catch (e) { return { error: e.message }; } }
@@ -198,9 +250,9 @@ class LiveConnection extends Emitter {
   async peek(roomId, friend) { try { return await this.api('/api/peek?' + (friend ? 'friend=' + encodeURIComponent(friend) : 'room=' + encodeURIComponent(roomId))); } catch { return {}; } }
   async worlds() { try { return (await this.api('/api/worlds')).worlds; } catch { return []; } }
 
-  // Phone and desktop alerts for when the app isn't open (Home Screen app on iPhone).
+  // Phone and desktop alerts for when the app isn't open.
   async enablePush() {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error(/iphone|ipad/i.test(navigator.userAgent) ? 'On iPhone, add Bloomodoro to your Home Screen first, then turn alerts on from there.' : 'This browser can’t show alerts.');
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error(/iphone|ipad/i.test(navigator.userAgent) ? 'Safari on iPhone can’t show alerts from websites like this one. The Bloomodoro iPhone app can.' : 'This browser can’t show alerts.');
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') throw new Error('Alerts are turned off for this site in your settings.');
     const reg = await navigator.serviceWorker.ready;
