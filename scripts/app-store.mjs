@@ -5,6 +5,7 @@
 //   node scripts/app-store.mjs key FILE   writes the key file for Xcode
 //   node scripts/app-store.mjs builds     lists the newest TestFlight builds
 //   node scripts/app-store.mjs testers    lets the account owner test every build in TestFlight
+//   node scripts/app-store.mjs link       makes the public TestFlight link and asks Apple to review the newest build
 import crypto from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -38,15 +39,17 @@ function token() {
   return `${body}.${crypto.sign('sha256', Buffer.from(body), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
 }
 
-async function apple(path, body) {
+async function apple(path, body, method = body ? 'POST' : 'GET') {
   const res = await fetch('https://api.appstoreconnect.apple.com/v1/' + path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: { authorization: 'Bearer ' + token(), 'content-type': 'application/json' },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Apple said no (${res.status}): ${(data.errors || []).map(e => `${e.code}, ${e.title}`).join('; ') || 'no reason given'}`);
+  // Which box is wrong, never what is in it.
+  const box = e => e.source?.pointer ? ` (${e.source.pointer})` : '';
+  if (!res.ok) throw new Error(`Apple said no (${res.status}): ${(data.errors || []).map(e => `${e.code}, ${e.title}${box(e)}`).join('; ') || 'no reason given'}`);
   return data;
 }
 
@@ -112,15 +115,50 @@ async function testers() {
   for (const b of data) console.log(`Build ${b.attributes.version} for the team: ${(await apple(`builds/${b.id}/buildBetaDetail`)).data?.attributes.internalBuildState}`);
 }
 
+// A link anyone can use to test. It works once Apple has reviewed a build for outside testers.
+const ABOUT = 'Bloomodoro Worlds is a cozy focus timer. Pick a tiny world, focus on your own or with friends, and every round you finish plants something new.';
+const TRY = 'Type any name and press Continue. No account is needed. Start a round, lock the phone and see if the alert comes. Then invite a friend into your world and focus together. Rounds also work in airplane mode.';
+async function link() {
+  const app = await findApp(), lang = app.attributes.primaryLocale;
+  const build = (await apple(`builds?filter[app]=${app.id}&filter[processingState]=VALID&filter[expired]=false&sort=-uploadedDate&limit=1`)).data[0];
+  if (!build) throw new Error('There is no finished build yet.');
+  // The support address is already public on the privacy page.
+  const email = (await (await fetch('https://bloomodoro-worlds.onrender.com/privacy.html', { signal: AbortSignal.timeout(90000) })).text()).match(/mailto:([^"?]+)/)?.[1];
+  if (!email) throw new Error('The privacy page has no support address.');
+  // Fills in a text for the app or a build, unless the owner already wrote one.
+  const write = async (type, parent, id, fields) => {
+    const all = (await apple(`${parent}s/${id}/${type}?limit=50`)).data, old = all.find(x => x.attributes.locale === lang);
+    const missing = Object.fromEntries(Object.entries(fields).filter(([k]) => !old?.attributes[k]));
+    if (!old) await apple(type, { data: { type, attributes: { locale: lang, ...fields }, relationships: { [parent]: { data: { type: parent + 's', id } } } } });
+    else if (Object.keys(missing).length) await apple(`${type}/${old.id}`, { data: { type, id: old.id, attributes: missing } }, 'PATCH');
+  };
+  await write('betaAppLocalizations', 'app', app.id, { description: ABOUT, feedbackEmail: email, privacyPolicyUrl: 'https://bloomodoro-worlds.onrender.com/privacy.html' });
+  await write('betaBuildLocalizations', 'build', build.id, { whatsNew: TRY });
+  const review = (await apple(`apps/${app.id}/betaAppReviewDetail`)).data;
+  if (!review.attributes.notes) await apple(`betaAppReviewDetails/${review.id}`, { data: { type: 'betaAppReviewDetails', id: review.id, attributes: { demoAccountRequired: false, notes: 'No account is needed: type any name and press Continue. People can report and block each other from a character or a post, and delete their account under You, Account.' } } }, 'PATCH');
+
+  let group = (await apple(`apps/${app.id}/betaGroups?limit=200`)).data.find(g => !g.attributes.isInternalGroup);
+  if (!group) group = (await apple('betaGroups', { data: { type: 'betaGroups', attributes: { name: 'Friends', publicLinkEnabled: true, feedbackEnabled: true }, relationships: { app: { data: { type: 'apps', id: app.id } } } } })).data;
+  if (!group.attributes.publicLink) group = (await apple(`betaGroups/${group.id}`, { data: { type: 'betaGroups', id: group.id, attributes: { publicLinkEnabled: true } } }, 'PATCH')).data;
+  console.log(`Public link: ${group.attributes.publicLink || 'not made yet'}`);
+
+  const empty = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].filter(k => !review.attributes[k]);
+  if (empty.length) return console.log(`Not sent to Apple yet. The owner still has to fill in under Test Information: ${empty.join(', ')}`);
+  await apple(`betaGroups/${group.id}/relationships/builds`, { data: [{ type: 'builds', id: build.id }] });
+  const state = async () => (await apple(`builds/${build.id}/buildBetaDetail`)).data.attributes.externalBuildState;
+  if (await state() === 'READY_FOR_BETA_SUBMISSION') await apple('betaAppReviewSubmissions', { data: { type: 'betaAppReviewSubmissions', relationships: { build: { data: { type: 'builds', id: build.id } } } } });
+  console.log(`Build ${build.attributes.version} for everyone: ${await state()}`);
+}
+
 // Writes the key in the layout Xcode expects, readable only by this user.
 async function key() {
   if (!process.argv[3]) throw new Error('Say where to write the key.');
   writeFileSync(process.argv[3], readKey(need('ASC_PRIVATE_KEY')).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
 
-const jobs = { register, builds, testers, key };
+const jobs = { register, builds, testers, link, key };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = jobs[process.argv[2]];
-  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|testers|key'); process.exit(1); }
+  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|testers|link|key'); process.exit(1); }
   job().catch(e => { console.error(e.message); process.exit(1); });
 }
