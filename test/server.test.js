@@ -20,7 +20,7 @@ before(async () => {
   for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/healthz')).ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
   throw new Error('server did not start');
 });
-after(() => { srv?.kill(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { if (srv) { const gone = new Promise(r => srv.once('exit', r)); srv.kill(); await gone; } rmSync(dir, { recursive: true, force: true }); });
 
 const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify(body) });
 const guest = async name => { const r = await post('/api/auth/guest', { name }); const j = await r.json(); if (!j.token) throw new Error('sign-up failed: ' + JSON.stringify(j)); return j; };

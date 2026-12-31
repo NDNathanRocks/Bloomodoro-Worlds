@@ -1,3 +1,4 @@
+import { buzz } from './native.js';
 // Break-time arcade: short, cozy games everyone in a world plays at once.
 // Each game runs on the player's own device from a shared seed, so everyone
 // gets the same course, and only the score goes to the server.
@@ -92,7 +93,7 @@ class Flap extends Game {
     if (this.dead <= 0 && (this.y < 10 || this.y > this.H - 10)) this.crash();
     this.cols = this.cols.filter(c => c.x > -60);
   }
-  crash() { this.dead = 1.1; navigator.vibrate?.(40); this.pop(this.W * 0.28, this.y, 'oops', '#ffb3b3'); }
+  crash() { this.dead = 1.1; buzz('medium', 40); this.pop(this.W * 0.28, this.y, 'oops', '#ffb3b3'); }
   draw() {
     const g = this.g; this.bg();
     for (let i = 0; i < 6; i++) { g.globalAlpha = 0.18; this.emoji('☁️', ((i * 97 - this.t * 20) % (this.W + 80) + this.W + 80) % (this.W + 80) - 40, 60 + (i * 53) % (this.H - 120), 34); }
@@ -129,7 +130,7 @@ class Maze extends Game {
     const w = this.walls[this.p.y][this.p.x], i = dx === 1 ? 1 : dx === -1 ? 3 : dy === 1 ? 2 : 0;
     if (w[i]) return;
     this.trail.push({ ...this.p }); this.p.x += dx; this.p.y += dy;
-    if (this.p.x === this.cols - 1 && this.p.y === this.rows - 1) { this.add(1); this.level++; this.pop(this.W / 2, this.H / 2, 'Maze cleared!', '#ffe27a'); navigator.vibrate?.(30); this.newMaze(); }
+    if (this.p.x === this.cols - 1 && this.p.y === this.rows - 1) { this.add(1); this.level++; this.pop(this.W / 2, this.H / 2, 'Maze cleared!', '#ffe27a'); buzz('medium', 30); this.newMaze(); }
   }
   key(k) { const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] }[k]; if (m) { this.go(...m); return true; } }
   down(x, y) { this.downAt = [x, y]; }
@@ -193,7 +194,7 @@ class Catch extends Game {
       it.y += it.v * dt;
       if (!it.gone && it.y > by - 20 && it.y < by + 14 && Math.abs(it.x - this.x) < 38) {
         it.gone = true;
-        if (it.bad) { this.combo = 0; this.add(-5); this.pop(it.x, by - 30, '-5', '#ffb3b3'); navigator.vibrate?.(50); }
+        if (it.bad) { this.combo = 0; this.add(-5); this.pop(it.x, by - 30, '-5', '#ffb3b3'); buzz('medium', 50); }
         else { this.combo++; const n = this.combo >= 5 ? 2 : 1; this.add(n * 2); this.pop(it.x, by - 30, `+${n * 2}`, '#ffe27a'); }
       }
       if (!it.gone && it.y > this.H + 20 && !it.bad) this.combo = 0;
@@ -212,7 +213,7 @@ class Fish extends Game {
   init() { this.pos = 0; this.dir = 1; this.zone = 0.5; this.zw = 0.24; this.cool = 0; this.fishE = ['🐟', '🐠', '🐡', '🦐', '🦑']; this.cur = this.fishE[0]; this.speed = 0.9; }
   down() {
     if (this.cool > 0) return;
-    if (Math.abs(this.pos - this.zone) < this.zw / 2) { this.add(1); this.pop(this.W / 2, this.H * 0.35, `Caught ${this.cur}!`, '#ffe27a'); navigator.vibrate?.(30); this.zw = Math.max(0.1, this.zw - 0.012); this.speed = Math.min(2.2, this.speed + 0.07); this.zone = 0.15 + this.rng() * 0.7; this.cur = this.fishE[Math.floor(this.rng() * this.fishE.length)]; this.cool = 0.35; }
+    if (Math.abs(this.pos - this.zone) < this.zw / 2) { this.add(1); this.pop(this.W / 2, this.H * 0.35, `Caught ${this.cur}!`, '#ffe27a'); buzz('medium', 30); this.zw = Math.max(0.1, this.zw - 0.012); this.speed = Math.min(2.2, this.speed + 0.07); this.zone = 0.15 + this.rng() * 0.7; this.cur = this.fishE[Math.floor(this.rng() * this.fishE.length)]; this.cool = 0.35; }
     else { this.pop(this.W / 2, this.H * 0.35, 'It got away', '#cfe8ff'); this.cool = 0.9; }
   }
   key(k) { if (k === ' ') { this.down(); return true; } }
@@ -258,7 +259,7 @@ class Wire extends Game {
     if (this.wait) return; const L = this.layout(), cx = Math.floor((x - L.ox) / L.s), cy = Math.floor((y - L.oy) / L.s);
     if (cx < 0 || cy < 0 || cx >= this.n || cy >= this.n) return;
     const i = cy * this.n + cx; this.tiles[i] = this.rot(this.tiles[i]); this.spin[i] = -Math.PI / 2;
-    if (this.lit()) { this.add(1); this.pop(this.W / 2, L.oy - 14, 'Powered up! ⚡', '#7af5ff'); navigator.vibrate?.(40); this.wait = true; setTimeout(() => { if (!this.on) return; this.wait = false; if (this.score % 2 === 0 && this.n < 6) this.n++; this.newBoard(); }, 700); }
+    if (this.lit()) { this.add(1); this.pop(this.W / 2, L.oy - 14, 'Powered up! ⚡', '#7af5ff'); buzz('medium', 40); this.wait = true; setTimeout(() => { if (!this.on) return; this.wait = false; if (this.score % 2 === 0 && this.n < 6) this.n++; this.newBoard(); }, 700); }
   }
   step(dt) { this.spin = this.spin.map(s => s * Math.pow(0.0001, dt)); }
   draw() {
@@ -304,7 +305,7 @@ class Reps extends Game {
   down() {
     if (this.fill >= 0.85) {
       const gap = this.t - this.lastRep; const steady = this.lastRep && gap > 0.6 && gap < 1.6; this.lastRep = this.t; this.streak = steady ? this.streak + 1 : 0;
-      const pts = 5 + Math.min(10, this.streak * 2); this.add(pts); this.pop(this.W / 2, this.H * 0.3, steady ? `Steady +${pts}` : `+${pts}`, '#ffe27a'); this.fill = 0; this.lift = 1; navigator.vibrate?.(25);
+      const pts = 5 + Math.min(10, this.streak * 2); this.add(pts); this.pop(this.W / 2, this.H * 0.3, steady ? `Steady +${pts}` : `+${pts}`, '#ffe27a'); this.fill = 0; this.lift = 1; buzz('medium', 25);
     } else { this.fill = Math.max(0, this.fill - 0.25); this.streak = 0; }
   }
   key(k) { if (k === ' ') { this.down(); return true; } }

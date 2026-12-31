@@ -1,5 +1,7 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
-import { createConnection, store, IN_APP, SERVER, SITE } from './net.js';
+import { createConnection, askServer, store, IN_APP, SERVER, SITE } from './net.js';
+import { waiting } from './offline.js';
+import { buzz, native, hasNative, Reminders } from './native.js';
 import { LiveRound, LIVE_STYLES } from './live.js';
 import { LENGTHS, breaksFor, flowerBed, hoursMin, spaceBeside, mainAction } from './shell.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
@@ -55,7 +57,7 @@ const lock = new LockScreen();
 addEventListener('pagehide', () => { if ((!state || state.phase === 'idle') && !pocketWanted()) lock.stop(); });
 let friendsData = { friends: [], requests: [] }, roundMarks = new Set(), lastXpShown = -1, lockTick = 0, coach = null;
 let conn, world, state = null, me = null, myStats = emptyStats();
-let lastPhase = null, unread = 0, wakeLock = null, installEvt = null, nearId = null;
+let lastPhase = null, unread = 0, wakeLock = null, nearId = null;
 let profile = loadProfile();
 
 function loadProfile() {
@@ -81,23 +83,56 @@ async function boot() {
   world.setTheme('meadow');
   world.setGarden({ plants: samplePlants(), totalMin: 130 }, true);
   useMood(store.get('fg.mood') || 'world');
-  conn = await createConnection();
+  conn = await createConnection({ onSlow: go => BloomLoading.slow(go) });
   wireConnection();
   wireRoomUI();
   applyCalm();
   world.setDim(BloomLook.isDark()); addEventListener('bloom:look', () => world.setDim(BloomLook.isDark()));
   if ('serviceWorker' in navigator && conn.mode === 'live' && !IN_APP) navigator.serviceWorker.register('sw.js').catch(() => {});
   watchForUpdates();
-  addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
   await conn.restore();
   if (conn.user) { myStats = { ...emptyStats(), ...conn.user.stats }; if (!profile.name) { profile.name = conn.user.name; if (conn.user.avatar) profile.avatar = cleanAvatar(conn.user.avatar); saveProfile(); } }
-  $('loading').classList.add('gone');
+  if (conn.user) syncBlocked(conn.user);
+  BloomLoading.done();
   if (world instanceof FlatWorld) toast('This browser can’t show the 3D world, so you’re seeing the simple view. Everything else works.');
   const invited = roomFromUrl();
   pendingFriend = new URLSearchParams(location.search).get('friend') || '';
   if (pendingFriend) history.replaceState(null, '', location.pathname);
-  if (conn.user && invited) return enterRoom(invited);
-  showWelcome(invited);
+  if (conn.mode === 'offline') watchForServer();
+  if (conn.user && conn.mode === 'live') bringOfflineRounds();
+  const back = !invited && conn.user && conn.running?.(); // a round that was going when the app closed
+  if (back || conn.user && invited && conn.mode !== 'offline') return enterRoom(back || invited);
+  showWelcome(conn.mode === 'offline' ? null : invited);
+}
+
+// ------------------------------------------------------------- offline and back
+// Starts again on the device alone. The pages are already here, so this takes a moment.
+function goOffline() { try { sessionStorage.setItem('fg.goOffline', '1'); } catch {} location.reload(); }
+const offlineAction = () => ({ label: 'Focus offline', fn: goOffline });
+function watchForServer() {
+  let busy = false, told = false;
+  const look = async () => {
+    if (busy || document.hidden || navigator.onLine === false) return;
+    busy = true;
+    try {
+      if (await askServer(60000) === 'none') return;
+      // Never in the middle of a round: it finishes here first.
+      if (state && state.phase !== 'idle') { if (!told) { told = true; toast('You’re back online. Your friends return after this round.', 'warm'); } return; }
+      if (state || dlg.open) { if (!told) { told = true; toast('You’re back online.', 'warm', { label: 'Reconnect', fn: () => location.reload() }, 15000); } return; }
+      location.reload();
+    } catch {} finally { busy = false; }
+  };
+  setInterval(look, 30000); addEventListener('online', () => setTimeout(look, 1200));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(look, 1500); });
+}
+async function bringOfflineRounds() {
+  try {
+    const r = await conn.sendOffline(); if (!r?.counted) return;
+    toast(`Your offline focus is saved: ${dur(r.minutes)} in ${r.counted} round${r.counted > 1 ? 's' : ''} 🌱`, 'warm', null, 7000);
+    loadMyWorlds();
+    const best = (r.drops || []).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity))[0];
+    onProgress({ ...r.progress, drop: best });
+  } catch (e) { console.warn('offline rounds wait for next time', e); }
 }
 
 // Stand-in for the 3D world when WebGL isn't available.
@@ -174,6 +209,11 @@ function showWelcome(invited) {
     });
   }
   if (conn.config.googleClientId && !IN_APP) setupGoogle(invited); // Google blocks its web button inside apps
+  $('offlineNote').hidden = conn.mode !== 'offline';
+  if (canSignIn()) {
+    $('appSignin').hidden = $('orline').hidden = false;
+    wireSignIn($('appSignin'), () => { sound.start(); invited ? enterRoom(invited) : showLobby(); });
+  }
   $('haveCode').hidden = conn.mode !== 'live';
   $('haveCode').onclick = () => openRedeem(invited);
   $('guestForm').onsubmit = async e => {
@@ -185,7 +225,25 @@ function showWelcome(invited) {
   };
 }
 
-// Bring your account over from another device (or from Safari into the Home Screen app).
+// Apple and Google inside the iPhone app.
+const canSignIn = () => IN_APP && hasNative() && conn.mode === 'live' && !!conn.config.apple;
+function wireSignIn(box, done) {
+  box.querySelectorAll('[data-with]').forEach(b => {
+    if (b.dataset.with === 'google') b.hidden = !conn.config.googleIosClientId;
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const u = await conn.signInWith(b.dataset.with); if (!u) return;
+        myStats = { ...emptyStats(), ...u.stats }; syncBlocked(u);
+        if (u.name && u.name !== 'Friend') profile.name = u.name; else if (profile.name) conn.saveProfile({ name: profile.name }).catch(() => {}); else profile.name = u.name;
+        if (u.avatar) profile.avatar = cleanAvatar(u.avatar);
+        saveProfile(); buzz('success'); done(u);
+      } catch (e) { toast(e.message); } finally { b.disabled = false; }
+    };
+  });
+}
+
+// Bring your account over from another device.
 function openRedeem(invited, preset = '') {
   dialog(`<h2>Use a code</h2><p>On the device where you already play, open <b>Profile and settings</b>, then <b>Use on another device</b>. Type the code it shows here.</p>
     <input id="rdCode" class="codeIn" maxlength="7" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABC123" value="${esc(preset)}" aria-label="Code">
@@ -208,7 +266,7 @@ function openRedeem(invited, preset = '') {
 async function openLinkCode() {
   let d; try { d = await conn.linkCode(); } catch (err) { return toast(err.message); }
   const pretty = d.code.slice(0, 3) + ' ' + d.code.slice(3);
-  dialog(`<h2>Use on another device</h2><p>On your other phone or computer, or in the Home Screen app, tap <b>Already playing on another device?</b> on the start screen and type this code.</p>
+  dialog(`<h2>Use on another device</h2><p>On your other phone or computer, tap <b>Already playing on another device?</b> on the start screen and type this code.</p>
     <div class="bigCode" aria-label="Code ${esc(d.code.split('').join(' '))}">${esc(pretty)}</div>
     <p class="fine">It works once and lasts 10 minutes. Anyone with the code can open your account, so only type it in yourself.</p>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`);
@@ -290,7 +348,7 @@ function showLobby(invited) {
   loadWorlds();
   loadMyWorlds();
   checkUnseen();
-  maybeShowNews(); maybeAskInstall();
+  maybeShowNews();
 }
 
 function lobbyOff() { $('lobby').hidden = true; setCharacter(false); world.setCovered(false); document.body.classList.remove('covered'); }
@@ -315,7 +373,9 @@ function renderHome() {
   if ($('lobby').hidden) return;
   const w = lastWorld(), lv = myLevel(), st = streak(myStats), lens = LENGTHS[conn.mode] || LENGTHS.live;
   if (!lens.includes(roundLen)) roundLen = lens.includes(+store.get('fg.len')) ? +store.get('fg.len') : conn.mode === 'demo' ? lens[0] : 25;
-  const name = profile.name || conn.user.name;
+  const name = profile.name || conn.user.name, unsent = waiting(store).length;
+  $('offNote').hidden = conn.mode !== 'offline';
+  $('offText').textContent = unsent ? `You’re offline. ${unsent} round${unsent > 1 ? 's' : ''} saved here, ready to send when you’re back.` : 'You’re offline. Focus as usual, and your rounds are saved for when you’re back.';
   $('homeTitle').textContent = w ? w.name : `${greeting()}, ${name}`;
   $('homeSub').textContent = w ? `${greeting()}, ${name}` : 'Your first round plants your first flower';
   $('homeLevel').innerHTML = `<span class="lvRing" style="--p:${lv.pct}"><b>${lv.level}</b></span>${st ? `🔥 ${st} day${st > 1 ? 's' : ''}` : esc(lv.title)}`;
@@ -347,8 +407,8 @@ async function startFocusing() {
     if (state.hostId !== me) return toast(`${nameOf(state.hostId)} starts the rounds here. Say what you’re working on while you wait.`);
     // Someone else's timer is left alone; on your own, the length you picked is used.
     if (state.members.filter(m => m.online).length < 2 && state.settings.focusMin !== roundLen) conn.act({ type: 'settings', settings: { ...state.settings, focusMin: roundLen, ...breaksFor(roundLen) } });
-    conn.act({ type: 'start' }); startLock();
-  } catch (e) { toast(e.message); }
+    conn.act({ type: 'start' }); startLock(); askReminders();
+  } catch (e) { toast(e.message, '', conn.mode === 'live' ? offlineAction() : null); }
   finally { btn.disabled = false; renderHome(); }
 }
 
@@ -375,7 +435,7 @@ function renderYou() {
     <h2>Look</h2>
     <div class="lookPick" role="group" aria-label="Look">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match device']].map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}"><i></i>${l}</button>`).join('')}</div>
     <h2>Settings</h2>
-    <div class="setList">${IN_APP ? row('live', '🌸', 'Lock screen flower', LIVE_STYLES.find(x => x[0] === liveStyle())[1]) : ''}${row('focus', L[1], 'Focus', L[2])}${row('sound', '🎵', 'Sound', sound.on ? SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'On' : 'Off')}${row('profile', '🪪', 'Name and picture', '')}${row('privacy', '🛡️', 'Privacy and safety', '')}${row('account', '🔑', 'Account', conn.user.google ? 'Google' : 'Guest')}</div>`;
+    <div class="setList">${IN_APP ? row('live', '🌸', 'Lock screen flower', LIVE_STYLES.find(x => x[0] === liveStyle())[1]) : ''}${row('focus', L[1], 'Focus', L[2])}${row('sound', '🎵', 'Sound', sound.on ? SOUND_MOODS.find(m => m.id === sound.mood)?.label || 'On' : 'Off')}${row('profile', '🪪', 'Name and picture', '')}${row('privacy', '🛡️', 'Privacy and safety', '')}${row('account', '🔑', 'Account', { google: 'Google', apple: 'Apple' }[conn.user.account] || 'Guest')}</div>`;
   $('editAvatar1').onclick = () => openAvatar();
   $('journey1').onclick = () => openJourney();
   $('youBox').querySelectorAll('[data-look]').forEach(b => b.onclick = () => { BloomLook.set(b.dataset.look); $('youBox').querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
@@ -422,7 +482,7 @@ async function enterRoom(id) {
     world.controls.autoRotate = false;
     world.focusOn(me); fitWorld(true);
     if (store.get('fg.sound') !== 'off') { sound.setOn(true); updateSoundBtn(); syncPocket(); }
-    addFeed({ kind: 'system', text: conn.mode === 'demo' ? 'Preview garden: Juniper, Milo and Saffron are pretend friends, and rounds count 10x toward levels.' : 'Tip: share the invite link so friends can join you.' });
+    addFeed({ kind: 'system', text: conn.mode === 'demo' ? 'Preview garden: Juniper, Milo and Saffron are pretend friends, and rounds count 10x toward levels.' : conn.mode === 'offline' ? 'You’re offline, so it’s just you and your garden. This round counts all the same.' : 'Tip: share the invite link so friends can join you.' });
     renderLevel();
     autoCalm();
   } catch (err) {
@@ -432,6 +492,7 @@ async function enterRoom(id) {
   }
 }
 
+let lostT = 0;
 function wireConnection() {
   conn.on('state', s => applyState(s));
   conn.on('stats', s => { myStats = { ...emptyStats(), ...s }; renderLevel(); if (!$('lobby').hidden) { renderQuests(); renderHome(); } });
@@ -440,8 +501,10 @@ function wireConnection() {
   conn.on('friendRequest', f => f.added ? (toast(`${f.name} scanned your code. You’re friends now 🌱`, 'warm'), loadFriends()) : toast(`${f.name} wants to be friends`, 'warm', { label: 'Accept', fn: () => conn.friend('accept', f.from) }));
   conn.on('move', mv => world.moveMember(mv.id, mv.pos));
   conn.on('fx', fx => handleFx(fx));
-  conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; if (st === 'offline') toast('Lost connection. Reconnecting…'); });
-  conn.on('friendInvite', f => { sound.nudge?.(); navigator.vibrate?.([60, 40, 60]); toast(`${f.name} invited you to ${f.roomName} 🌱`, 'warm', f.roomId === state?.id ? null : { label: 'Join', fn: () => enterRoom(f.roomId) }, 20000); });
+  conn.on('link', st => { $('linkDot').classList.toggle('off', st !== 'online'); $('linkDot').title = st === 'online' ? 'Connected' : 'Reconnecting…'; clearTimeout(lostT); if (st !== 'offline') return; toast('Lost connection. Reconnecting…');
+    // A running round is kept on the server. Otherwise, offer to carry on without it.
+    lostT = setTimeout(() => { if (conn.mode === 'live' && !conn.socket?.connected && (!state || state.phase === 'idle')) toast('Still no connection. You can focus offline, and it’s saved for later.', 'warm', offlineAction(), 20000); }, 9000); });
+  conn.on('friendInvite', f => { sound.nudge?.(); buzz('medium', [60, 40, 60]); toast(`${f.name} invited you to ${f.roomName} 🌱`, 'warm', f.roomId === state?.id ? null : { label: 'Join', fn: () => enterRoom(f.roomId) }, 20000); });
   conn.on('friendPing', f => toast(`${f.name} wants to focus with you 🌱`, 'warm', f.roomId ? { label: 'Join', fn: () => enterRoom(f.roomId) } : null));
   conn.on('kicked', k => { toast(k.text || 'You were removed from this world.'); $('leaveBtn').click(); });
   conn.on('fatal', msg => { toast(msg); conn.signOut(); showWelcome(); });
@@ -464,7 +527,8 @@ function applyState(s) {
   $('boardBtn').hidden = !(s.official || s.isPublic);
   if (!$('boardPanel').hidden) renderBoard();
   if (s.phase !== lastPhase) {
-    if (lastPhase === 'focus' && s.phase === 'break') lastRoundDoneAt = Date.now();
+    if (lastPhase === 'focus' && s.phase === 'break') { lastRoundDoneAt = Date.now(); buzz('success', [40, 60, 80]); askForReview(); }
+    else if (lastPhase && s.phase === 'focus') buzz('medium', 40);
     if (s.phase === 'focus') { strictAwaySec = 0; hiddenAt = document.hidden ? Date.now() : 0; }
     roundMarks = new Set(); lastXpShown = -1;
     if (s.phase === 'focus') coachEvent('start');
@@ -493,6 +557,22 @@ function timeLeft() {
   return { left: Math.max(0, state.endsAt - conn.serverNow()), len };
 }
 const live = new LiveRound(); live.style = liveStyle();
+// "Round done" and "break's over" from the phone itself, so they come even when the app is closed.
+const reminders = new Reminders();
+const remindersOn = () => store.get('fg.remind') !== 'off';
+async function askReminders() {
+  if (!hasNative() || !remindersOn()) return false;
+  try {
+    const { granted } = await native('askReminders');
+    if (granted) reminders.key = ''; // set again, now that it's allowed
+    return granted;
+  } catch { return false; }
+}
+// Apple shows its rating card a few times a year at most. Ask after a good moment, once people know the app.
+function askForReview() {
+  if (!hasNative() || conn.mode === 'demo' || ![5, 25, 80].includes((myStats.sessions || 0) + 1)) return;
+  setTimeout(() => { if (state?.phase === 'break') native('review').catch(() => {}); }, 45000);
+}
 const dur = min => min < 60 ? `${Math.round(min)} min` : `${Math.round(min / 6) / 10}h`;
 const fmt = ms => { const s = Math.ceil(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -536,6 +616,7 @@ function renderTimer() {
   gamify(ph, paused, left, len, progress);
   updateLock(ph, paused, left, len);
   live.update(state, { left, len });
+  if (hasNative()) reminders.update(state, left, remindersOn());
   $('fsBtn').hidden = ph !== 'focus';
   renderFocusScreen();
   maybeFade();
@@ -677,13 +758,21 @@ function welcomeBack() {
 // small lists kept on this device
 const jget = (k, d = []) => { try { const v = JSON.parse(store.get(k) || 'null'); return v && typeof v === 'object' && Array.isArray(v) === Array.isArray(d) ? v : d; } catch { return d; } };
 const jset = (k, v) => store.set(k, JSON.stringify(v));
-// People you've muted stay muted for you on this device.
+// People you've blocked. The account keeps the list, and this device keeps a copy.
 const muted = new Set(jget('fg.muted'));
 const isMuted = id => muted.has(id);
 function setMuted(id, on, name) {
   on ? muted.add(id) : muted.delete(id); jset('fg.muted', [...muted]);
   const names = jget('fg.mutedNames', {}); if (on) names[id] = name || names[id] || 'Someone'; else delete names[id]; jset('fg.mutedNames', names);
-  if (state) conn.act({ type: 'block', to: id, on });
+  if (conn.block) conn.block(id, on).then(() => on && loadFriends()).catch(e => toast(e.message));
+  else if (state) conn.act({ type: 'block', to: id, on });
+}
+function syncBlocked(u) {
+  if (!Array.isArray(u.blocked) || conn.mode !== 'live') return;
+  // Blocks made on this device before the account kept them are added to it.
+  for (const id of muted) if (!u.blocked.some(x => x.id === id)) conn.block(id, true).catch(() => {});
+  const names = jget('fg.mutedNames', {}); for (const x of u.blocked) { muted.add(x.id); names[x.id] = x.name; }
+  jset('fg.muted', [...muted]); jset('fg.mutedNames', names);
 }
 function nameOf(id) { return state?.members.find(m => m.id === id)?.name || 'Someone'; }
 
@@ -697,7 +786,7 @@ function handleFx(fx) {
     case 'react': if (isMuted(fx.from)) break; world.float(fx.from, fx.emoji); sound.pop(); if (fx.from === me) coachEvent('react'); break;
     case 'paused':
       addFeed(fx); sound.nudge();
-      if (fx.from !== me) { toast(`${fx.name} paused the timer for everyone`, 'warm'); navigator.vibrate?.(80); notify('Timer paused', fx.text); }
+      if (fx.from !== me) { toast(`${fx.name} paused the timer for everyone`, 'warm'); buzz('medium', 80); notify('Timer paused', fx.text); }
       break;
     case 'drop': { if (fx.from === me || isMuted(fx.from)) break; const it = LOOT_BY_ID[fx.item]; if (!it) break; world.float(fx.from, '✨'); toast(`${fx.name} found a ${RARITY[fx.rarity].label} ${it.label}!`, 'warm'); break; }
     case 'resumed': addFeed(fx); if (fx.from !== me) { toast(`${fx.name} resumed the timer`); sound.start_(); } break;
@@ -731,7 +820,7 @@ function handleFx(fx) {
       break;
     case 'nudge':
       if (fx.to === me) {
-        sound.nudge(); navigator.vibrate?.([60, 40, 60]);
+        sound.nudge(); buzz('medium', [60, 40, 60]);
         $('timerCard').classList.remove('shake'); void $('timerCard').offsetWidth; $('timerCard').classList.add('shake');
         toast(`${fx.name} nudged you. You’ve got this.`, 'warm', { label: 'Nudge back', fn: () => conn.act({ type: 'nudge', to: fx.from }) });
         notify(`${fx.name} nudged you`, 'Come back and focus together.');
@@ -861,7 +950,7 @@ function wireRoomUI() {
     if (!state) return;
     if (state.official) return;
     if (state.hostId !== me) { if (state.phase !== 'idle' && !state.pausedLeft) conn.act({ type: 'askPause' }); return; }
-    if (state.phase === 'idle') { closeSheet(); conn.act({ type: 'start' }); startLock(); }
+    if (state.phase === 'idle') { closeSheet(); conn.act({ type: 'start' }); startLock(); askReminders(); }
     else conn.act({ type: state.pausedLeft ? 'resume' : 'pause' });
     if ('Notification' in window && Notification.permission === 'default' && !store.get('fg.notify')) {
       Notification.requestPermission().then(p => store.set('fg.notify', p === 'granted' ? 'on' : 'off')).catch(() => {});
@@ -871,7 +960,7 @@ function wireRoomUI() {
   $('timerSettingsBtn').onclick = openTimerSettings;
   $('peopleBtn').onclick = () => state && (state.members.filter(m => m.online).length > 1 ? openPeople() : invite());
   wireBar();
-  $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; live.update(null, {}); $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
+  $('leaveBtn').onclick = () => { conn.leave(); if (!pocketWanted()) lock.stop(); endCoach(true); state = null; me = null; live.update(null, {}); if (hasNative()) reminders.update(null, 0); $('boardPanel').hidden = true; document.body.classList.remove('isPaused'); world.setMembers([], null); releaseWake(); if (conn.mode === 'live') history.replaceState(null, '', location.pathname); showWelcome(); };
   $('soundBtn').onclick = openSound;
   $('goalChip').onclick = openJourney;
   $('tagChip').onclick = openTags;
@@ -1001,6 +1090,7 @@ function renderAim(mine) {
 async function invite() {
   if (!state) return;
   const url = inviteLink(state.id);
+  if (conn.mode === 'offline') return toast('You’re offline. You can invite friends once you’re connected.');
   if (conn.mode === 'demo') return dialog(`<h2>Invite friends</h2><p>In the preview your friends are pretend. Once ${APP} is online, this shares a link like this one, and anyone who opens it joins your garden:</p><input readonly value="${esc(url)}"><div class="dlgFoot"><button class="btn primary">Got it</button></div>`);
   const card = await worldCard();
   dialog(`<h2>Invite friends</h2><div id="invFriends" class="invFriends"></div><p>Or have them scan the code with their phone camera, or send the link.</p><img class="qrImg" src="${card.toDataURL('image/png')}" alt="QR code to join ${esc(state.name)}">
@@ -1114,7 +1204,7 @@ async function worldCard() {
   return qrCard({ url: inviteLink(state.id), title: state.name, sub: `Come focus with me in ${THEME_INFO[state.theme]?.label || 'Bloomodoro'}`, color: c, accent: a, emblem: THEME_EMBLEM[state.theme] || '🌸' });
 }
 async function openMyQR() {
-  if (conn.mode !== 'live' || !conn.user?.friendCode) return toast('Friend codes work in the live app.');
+  if (conn.mode !== 'live' || !conn.user?.friendCode) return toast(conn.mode === 'offline' ? 'You’re offline. Your friend code is back once you’re connected.' : 'Friend codes work in the live app.');
   const url = `${SITE}/?friend=${encodeURIComponent(conn.user.friendCode)}`;
   const me = myPicData();
   const card = await qrCard({ url, title: `Be friends with ${me.name}`, sub: 'Scan to add me on Bloomodoro', color: profile.avatar?.color || '#c8674a', accent: profile.avatar?.accent || '#f3b6a0', person: me });
@@ -1153,14 +1243,17 @@ function openSettings(tab = 'profile') {
     if (tab === 'sound') return `${toggle('stSound', sound.on, 'Sounds on')}
       ${toggle('stPocket', (store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on', 'Keep playing when my screen is off')}
       ${toggle('stLock', store.get('fg.lock') !== 'off', 'Show the timer on my lock screen')}
+      ${hasNative() ? toggle('stRemind', remindersOn(), 'Tell me when a round or break ends') + toggle('stHaptics', store.get('fg.haptics') !== 'off', 'Gentle taps I can feel') : ''}
       ${'Notification' in window ? toggle('stNotify', store.get('fg.notify') === 'on', 'Alert me when someone nudges me') : ''}
       <button type="button" class="btn" id="stMoods">Pick a sound mood</button>`;
     if (tab === 'privacy') return `<div class="field">Who can send you friend requests<div class="chips">${[['everyone', 'Anyone'], ['shared', 'People in my worlds'], ['nobody', 'Nobody']].map(([k, l]) => `<button type="button" class="chip" data-fr="${k}" aria-pressed="${k === priv.friendReq}">${l}</button>`).join('')}</div></div>
       <p class="fine">Anyone you show your friend code to can still add you.</p>
       ${toggle('stOnline', priv.showOnline, 'Let friends see when I’m online and which world I’m in')}
       <button type="button" class="btn" id="stSafety">Blocked people and safety</button>`;
-    return `<p>${u.google ? 'You’re signed in with Google, so your progress is saved to your account.' : 'You’re playing as a guest. To play on another phone, computer or the Home Screen app, use a one-time code below, or sign in with Google on the start screen.'}</p>
-      <div class="menuList">${IN_APP ? '' : '<button type="button" class="btn" id="stInstall">Add to Home Screen</button><button type="button" class="btn" id="stRefresh">Refresh the app</button>'}${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}<a class="btn" href="/privacy.html" target="_blank">Privacy policy</a><a class="btn" href="/terms.html" target="_blank">Terms</a>
+    const how = { google: 'Google', apple: 'Apple' }[u.account], link = (page, label) => `<a class="btn" href="${esc(SITE)}/${page}.html" target="_blank" rel="noopener">${label}</a>`;
+    return `<p>${how ? `You’re signed in with ${how}, so your progress is saved to your account.` : conn.mode === 'offline' ? 'You’re offline. Your rounds are saved on this device until you’re back.' : canSignIn() ? 'You’re playing as a guest. Sign in to keep your garden safe if you change or lose your phone. Your progress comes along.' : 'You’re playing as a guest. To play on another phone or computer, use a one-time code below, or sign in on the start screen.'}</p>
+      ${!how && canSignIn() ? `<div id="stSignin" class="menuList">${$('appSignin').innerHTML}</div>` : ''}
+      <div class="menuList">${conn.mode === 'live' ? '<button type="button" class="btn" id="stLink">Use on another device</button>' : ''}${conn.config.support ? `<a class="btn" href="mailto:${esc(conn.config.support)}">Contact support</a>` : ''}${link('privacy', 'Privacy policy')}${link('terms', 'Terms')}
       <button type="button" class="btn" id="stOut">Sign out</button><button type="button" class="btn danger" id="stDelete">Delete my account</button></div>`;
   };
   const html = () => `<div class="settings"><h2>Profile and settings</h2><div class="avTabs stTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="stBody">${body()}</div>
@@ -1174,6 +1267,7 @@ function openSettings(tab = 'profile') {
     } catch (e) { toast(e.message); }
   };
   const wire = b => {
+    const at = b.querySelector('.stTabs [aria-selected=true]'), bar = at?.parentElement; if (bar) bar.scrollLeft = at.offsetLeft - bar.offsetLeft - (bar.clientWidth - at.offsetWidth) / 2;
     b.querySelectorAll('[data-tab]').forEach(x => x.onclick = () => { capture(b); tab = x.dataset.tab; $('dlgBody').innerHTML = html(); wire($('dlgBody')); });
     b.querySelectorAll('[data-kind]').forEach(x => x.onclick = () => { capture(b); pic = { kind: x.dataset.kind }; rerender(); });
     b.querySelectorAll('[data-emoji]').forEach(x => x.onclick = () => { capture(b); pic = { kind: 'emoji', emoji: x.dataset.emoji, bg: pic.bg || PIC_BG[0] }; rerender(); });
@@ -1191,15 +1285,20 @@ function openSettings(tab = 'profile') {
     b.querySelector('#stPocket')?.addEventListener('change', e => { store.set('fg.pocket', e.target.checked ? 'on' : 'off'); syncPocket(); });
     b.querySelector('#stLock')?.addEventListener('change', e => store.set('fg.lock', e.target.checked ? 'on' : 'off'));
     b.querySelector('#stNotify')?.addEventListener('change', async e => { if (e.target.checked) { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); if (p !== 'granted') { e.target.checked = false; toast('Alerts are blocked in this browser’s settings.'); } } else store.set('fg.notify', 'off'); });
+    b.querySelector('#stRemind')?.addEventListener('change', async e => { store.set('fg.remind', e.target.checked ? 'on' : 'off'); if (e.target.checked && !await askReminders()) { e.target.checked = false; store.set('fg.remind', 'off'); toast('Turn on notifications for Bloomodoro in the iPhone’s Settings first.'); } });
+    b.querySelector('#stHaptics')?.addEventListener('change', e => { store.set('fg.haptics', e.target.checked ? 'on' : 'off'); buzz('medium'); });
     b.querySelector('#stMoods')?.addEventListener('click', openSound);
     b.querySelectorAll('[data-fr]').forEach(x => x.onclick = () => { priv.friendReq = x.dataset.fr; rerender(); });
     b.querySelector('#stOnline')?.addEventListener('change', e => (priv.showOnline = e.target.checked));
-    b.querySelector('#stSafety')?.addEventListener('click', () => state ? openSafety() : toast('Open a world to see who you’ve blocked there.'));
-    b.querySelector('#stInstall')?.addEventListener('click', openInstall);
+    b.querySelector('#stSafety')?.addEventListener('click', openSafety);
+    if (b.querySelector('#stSignin')) wireSignIn(b.querySelector('#stSignin'), u => { dlg.close(); toast(`Signed in. Your garden is safe, ${u.name} 🌱`, 'warm'); refreshHome(); });
     b.querySelector('#stLink')?.addEventListener('click', () => openLinkCode());
-    b.querySelector('#stRefresh')?.addEventListener('click', () => refreshApp());
-    b.querySelector('#stOut')?.addEventListener('click', () => { dlg.close(); if (state) $('leaveBtn').click(); conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); });
-    b.querySelector('#stDelete')?.addEventListener('click', () => confirmDlg('Delete your account?', 'This removes your name, character, stats, friends and settings for good. Worlds you planted stay for the people in them.', 'Delete for good', async () => {
+    b.querySelector('#stOut')?.addEventListener('click', () => {
+      const lose = conn.mode === 'offline' ? 'You’re offline, so rounds that aren’t sent yet would be lost.' : u.account === 'guest' || !u.account ? 'You’re a guest, so this garden can’t be opened again after you sign out.' : '';
+      const out = () => { dlg.close(); if (state) $('leaveBtn').click(); conn.signOut(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); showWelcome(); };
+      lose ? confirmDlg('Sign out?', lose, 'Sign out', out) : out();
+    });
+    b.querySelector('#stDelete')?.addEventListener('click', () => confirmDlg('Delete your account?', 'This removes your name, character, progress, friends and posts for good, right away. Worlds you share with others stay for them, without your name.', 'Delete for good', async () => {
       try { await conn.deleteAccount(); store.del('fg.profile'); profile = loadProfile(); myStats = emptyStats(); if (state) $('leaveBtn').click(); showWelcome(); toast('Your account is deleted.'); } catch (e) { toast(e.message); }
     }));
     b.querySelector('#stSave')?.addEventListener('click', () => { capture(b); save(); });
@@ -1280,19 +1379,20 @@ function openMember(id) {
 
 const REPORT_WHY = [['spam', 'Spam or a bot'], ['mean', 'Mean, bullying or harassing'], ['unsafe', 'Sexual, hateful or unsafe'], ['name', 'Bad name or avatar'], ['other', 'Something else']];
 function openReport(m) {
-  dialog(`<h2>Report ${esc(m.name)}</h2><p>Reports are private. ${esc(m.name)} is blocked for you straight away, the host hears about it, and when several people report the same person they’re removed for an hour.</p>
+  dialog(`<h2>Report ${esc(m.name)}</h2><p>Reports are private. ${esc(m.name)} is blocked for you straight away, the host and the Bloomodoro team hear about it, and when several people report the same person they’re removed for an hour.</p>
     <div class="menuList">${REPORT_WHY.map(([k, l]) => `<button type="button" class="btn" data-why="${k}">${l}</button>`).join('')}</div>
     <p class="fine">If someone is in danger, contact local emergency services.</p><div class="dlgFoot"><button class="btn primary">Cancel</button></div>`, b => {
     b.querySelectorAll('[data-why]').forEach(x => x.onclick = () => { conn.act({ type: 'report', to: m.id, why: x.dataset.why }); setMuted(m.id, true, m.name); renderBoard(); dlg.close(); });
   });
 }
 function openSafety() {
-  const host = state.hostId === me && !state.official;
+  const host = !!state && state.hostId === me && !state.official;
   const names = jget('fg.mutedNames', {}), blocked = [...muted];
   dialog(`<h2>Safety</h2><p>Bloomodoro filters slurs, threats, put-downs and spam, slows down floods of messages, and keeps links and contact details out of community worlds.</p>
     ${host ? `<label class="toggle"><input type="checkbox" id="lockOn" ${state.locked ? 'checked' : ''}> Lock this world (only people who’ve been here can come back)</label>
       ${(state.banned || []).length ? `<h3>Removed from this world</h3><div class="menuList">${state.banned.map(x => `<div class="btn listRow"><span>${esc(x.name)}</span><button type="button" class="btn small" data-unban="${esc(x.id)}">Let back in</button></div>`).join('')}</div>` : ''}` : ''}
-    <h3>People you’ve blocked</h3>${blocked.length ? `<div class="menuList">${blocked.map(id => `<div class="btn listRow"><span>${esc(names[id] || 'Someone')}</span><button type="button" class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`).join('')}</div>` : '<p class="fine">Nobody. Tap someone’s character to block or report them.</p>'}
+    <h3>People you’ve blocked</h3>${blocked.length ? `<div class="menuList">${blocked.map(id => `<div class="btn listRow"><span>${esc(names[id] || 'Someone')}</span><button type="button" class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`).join('')}</div>` : '<p class="fine">Nobody. Tap someone’s character or their post to block or report them.</p>'}
+    ${conn.config.support ? `<p class="fine">Something we should know? Write to <a href="mailto:${esc(conn.config.support)}">${esc(conn.config.support)}</a>. We look at every report within a day.</p>` : '<p class="fine">We look at every report within a day.</p>'}
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
     b.querySelector('#lockOn')?.addEventListener('change', e => conn.act({ type: 'lock', on: e.target.checked }));
     b.querySelectorAll('[data-unban]').forEach(x => x.onclick = () => { conn.act({ type: 'unban', to: x.dataset.unban }); x.closest('.listRow').remove(); });
@@ -1343,10 +1443,10 @@ function showDrop(drop, then) {
       <div class="dfBtns">${drop.dup ? '' : '<button type="button" class="btn primary" id="dfWear">Wear it</button>'}<button type="button" class="btn${drop.dup ? ' primary' : ''}" id="dfOk">${drop.dup ? 'Nice' : 'Later'}</button></div></div>`;
   document.body.appendChild(el);
   const shakes = 2 + Math.min(3, tier);
-  navigator.vibrate?.(30);
+  buzz('light', 30);
   for (let i = 0; i < shakes; i++) setTimeout(() => { sound.pop(); el.querySelector('.dfCap').style.setProperty('--glow', (i + 1) / shakes); }, 380 * i + 200);
   setTimeout(() => {
-    el.classList.add('open'); sound.done(); navigator.vibrate?.(tier >= 3 ? [60, 40, 120] : 50);
+    el.classList.add('open'); sound.done(); buzz(tier >= 3 ? 'success' : 'medium', tier >= 3 ? [60, 40, 120] : 50);
     if (tier >= 2) confetti(tier >= 3 ? 220 : 90);
   }, 380 * shakes + 350);
   const close = () => { el.classList.add('out'); setTimeout(() => { el.remove(); then?.(); const next = dropQueue.shift(); if (next) setTimeout(() => showDrop(...next), 400); }, 300); };
@@ -1562,7 +1662,7 @@ function startCheck() {
   checkAt = Date.now();
   enterFocusScreen(); $('fsCheck').hidden = false;
   $('fsCheckText').textContent = `No taps for ${Math.round(IDLE_LIMIT / 60000)} minutes. Tap below within 2 minutes to keep this round going.`;
-  sound.nudge(); navigator.vibrate?.([80, 60, 80]); notify('Still focusing?', 'Tap to keep your round going.');
+  sound.nudge(); buzz('warning', [80, 60, 80]); notify('Still focusing?', 'Tap to keep your round going.');
 }
 function autoPause() {
   checkAt = 0; lastActive = Date.now(); exitFocusScreen();
@@ -1589,7 +1689,7 @@ document.addEventListener('visibilitychange', () => {
   const secs = Math.round((Date.now() - hiddenAt) / 1000); hiddenAt = 0;
   if (secs < 2) return;
   strictAwaySec = Math.max(strictAwaySec, secs);
-  sound.nudge(); navigator.vibrate?.(120);
+  sound.nudge(); buzz('warning', 120);
   toast(secs > 30 ? `You were away for ${secs}s, more than 30 seconds in one go, so this round won’t count for you. Stay for the next one.` : `Welcome back after ${secs}s. Quick trips of up to 30 seconds are fine.`, 'warm');
 });
 addEventListener('beforeunload', e => { if (strict && state?.phase === 'focus') { e.preventDefault(); e.returnValue = ''; } });
@@ -1631,7 +1731,7 @@ function renderQuests() {
 }
 
 // ------------------------------------------------------- app updates
-// The Home Screen app can stay open for days, so check now and then whether a
+// A tab can stay open for days, so check now and then whether a
 // newer version is live, and offer a one-tap refresh (never mid-round).
 async function refreshApp() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
@@ -1657,7 +1757,7 @@ function watchForUpdates() {
 }
 
 // ------------------------------------------------------- what's new, once per update
-const NEWS_ID = 'n7';
+const NEWS_ID = 'n8';
 function maybeShowNews() {
   // only for people who have already played, so first-timers just see the tutorial
   if (store.get('fg.news') === NEWS_ID || !(myStats.sessions > 0)) { store.set('fg.news', NEWS_ID); return; }
@@ -1666,40 +1766,13 @@ function maybeShowNews() {
     store.set('fg.news', NEWS_ID);
     dialog(`<h2>New in Bloomodoro 🌸</h2>
       <ul class="news">
-        <li><span>🐉</span><div><b>Two new worlds</b>Dragon’s Roost and Turbo Bay, with dragon and race car break games.</div></li>
-        <li><span>🦖</span><div><b>9 body types</b>Bear, kitty, bunbun, dino and more in Your character.</div></li>
-        <li><span>👋</span><div><b>Friends, front and center</b>See who’s focusing right now and join in one tap, or ping someone who hasn’t been around.</div></li>
-        <li><span>✨</span><div><b>Golden rounds</b>Every 4th round your bloom turns gold, and each world has its own keepsake.</div></li>
-        <li><span>📲</span><div><b>Bring your progress along</b>Settings › Account › Use on another device gives you a code for your other phone or the Home Screen app.</div></li>
-        <li><span>🧹</span><div><b>Tidy your worlds</b>Rename, hide or delete them from Your worlds.</div></li>
+        <li><span>🏡</span><div><b>A calmer Home</b>One button starts a round in your last world. Worlds, friends and you each have their own tab.</div></li>
+        <li><span>☁️</span><div><b>Focus offline</b>No signal? Keep going. Your rounds are saved and counted when you’re back.</div></li>
+        <li><span>🌙</span><div><b>Light or dark</b>Pick a look under You.</div></li>
+        <li><span>🛡️</span><div><b>Block and report anywhere</b>From someone’s character or straight from a post.</div></li>
       </ul>
       <div class="dlgFoot"><button class="btn primary">Nice</button></div>`);
   }, 900);
-}
-
-// ------------------------------------------------------- add to Home Screen
-function standaloneMode() { return IN_APP || matchMedia('(display-mode: standalone)').matches || navigator.standalone; }
-function maybeAskInstall() {
-  if (standaloneMode() || conn.mode !== 'live') return;
-  const last = +(store.get('fg.installAsk') || 0);
-  if (Date.now() - last < 4 * 86400000) return;
-  if (!(myStats.sessions > 0)) return; // nobody wants this before their first round
-  setTimeout(() => { if (dlg.open || $('lobby').hidden) return; store.set('fg.installAsk', String(Date.now())); openInstall(); }, 1800);
-}
-function openInstall() {
-  const ua = navigator.userAgent, ios = isIOS();
-  const safari = ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|GSA|Instagram|FBAN|FBAV/.test(ua) && /Version\//.test(ua);
-  let how;
-  if (installEvt) how = '<button class="btn primary wide" type="button" id="doInstall">Add Bloomodoro to this device</button>';
-  else if (ios && safari) how = `<ol class="steps"><li>Tap <span class="kbd">${ICONS.share} Share</span> in Safari’s toolbar</li><li>Scroll down and tap <span class="kbd">Add to Home Screen</span></li><li>Tap <span class="kbd">Add</span>. Bloomodoro now opens full screen, like an app</li>${conn.mode === 'live' && conn.user ? '<li>The Home Screen app starts fresh on iPhone, so open it, tap <b>Already playing on another device?</b> and type <b class="insCode" id="insCode">…</b> to bring your progress</li>' : ''}</ol>`;
-  else if (ios) how = `<ol class="steps"><li>Open <b>${esc(location.host)}</b> in Safari</li><li>Tap <span class="kbd">${ICONS.share} Share</span>, then <span class="kbd">Add to Home Screen</span></li></ol>`;
-  else how = '<ol class="steps"><li>Open your browser’s menu (⋮)</li><li>Choose <span class="kbd">Install app</span> or <span class="kbd">Add to Home screen</span></li></ol>';
-  dialog(`<div class="installHead"><img src="icons/apple-touch-icon.png" alt="" class="appIcon"><div><h2>Make it an app</h2><p>Put Bloomodoro on your Home Screen. It opens full screen, keeps your sounds going and can alert you when friends pause.</p></div></div>${how}
-    <div class="dlgFoot"><button class="btn" value="no">Maybe later</button>${installEvt ? '' : '<button class="btn primary">Got it</button>'}</div>`, b => {
-    const ic = b.querySelector('#insCode');
-    if (ic) conn.linkCode().then(d => { ic.textContent = d.code.slice(0, 3) + ' ' + d.code.slice(3); }).catch(() => { ic.textContent = 'the code from Settings › Use on another device'; });
-    b.querySelector('#doInstall')?.addEventListener('click', async () => { const e = installEvt; installEvt = null; dlg.close(); e.prompt(); });
-  });
 }
 
 // ------------------------------------------- pocket audio (keeps playing with the screen off)
@@ -1735,17 +1808,18 @@ function renderBoard() {
   $('boardTitle').textContent = state.official ? `${state.name} board` : 'Community board';
   $('boardPrompt').textContent = state.official?.prompt || 'Share a win or what you’re working on';
   $('postInput').placeholder = state.official?.prompt || 'Share a win or what you’re working on';
-  const posts = (state.board || []).filter(p => !isMuted(p.uid));
+  const posts = (state.board || []).filter(p => !isMuted(p.uid) && !jget('fg.reported').includes(p.id));
   const reported = new Set(jget('fg.reported'));
   $('boardList').innerHTML = posts.length ? posts.map(p => {
     const mine = p.uid === me, canDel = mine || state.hostId === me;
     return `<li><div class="postHead"><b>${esc(p.name)}</b><span class="when">${ago(p.at)}</span></div><p>${esc(p.text)}</p>
       <div class="postFoot"><button type="button" class="cheer${p.cheers.includes(me) ? ' on' : ''}" data-id="${esc(p.id)}" aria-label="Cheer">🎉 ${p.cheers.length || ''}</button>
-      ${canDel ? `<button type="button" class="postAct" data-del="${esc(p.id)}">${mine ? 'Delete' : 'Remove'}</button>` : reported.has(p.id) ? '<span class="postAct done">Reported</span>' : `<button type="button" class="postAct" data-rep="${esc(p.id)}">Report</button>`}</div></li>`;
+      ${canDel ? `<button type="button" class="postAct" data-del="${esc(p.id)}">${mine ? 'Delete' : 'Remove'}</button>` : `<button type="button" class="postAct" data-rep="${esc(p.id)}">Report</button><button type="button" class="postAct" data-block="${esc(p.uid)}" data-name="${esc(p.name)}">Block</button>`}</div></li>`;
   }).join('') : '<li class="empty">Nothing here yet. Be the first to share a small win.</li>';
   $('boardList').querySelectorAll('[data-id]').forEach(b => b.onclick = () => { conn.act({ type: 'cheerPost', id: b.dataset.id }); b.classList.add('on', 'pop'); });
   $('boardList').querySelectorAll('[data-del]').forEach(b => b.onclick = () => conn.act({ type: 'deletePost', id: b.dataset.del }));
-  $('boardList').querySelectorAll('[data-rep]').forEach(b => b.onclick = () => confirmDlg('Report this post?', 'If a few people report it, it’s hidden for everyone. Please only report posts that are unkind, spam or unsafe.', 'Report', () => { conn.act({ type: 'reportPost', id: b.dataset.rep }); reported.add(b.dataset.rep); jset('fg.reported', [...reported].slice(-200)); renderBoard(); }));
+  $('boardList').querySelectorAll('[data-block]').forEach(b => b.onclick = () => confirmDlg(`Block ${b.dataset.name}?`, 'You won’t see their posts or messages, and they can’t nudge, invite or add you. You can undo it in Safety.', 'Block', () => { setMuted(b.dataset.block, true, b.dataset.name); renderBoard(); }));
+  $('boardList').querySelectorAll('[data-rep]').forEach(b => b.onclick = () => confirmDlg('Report this post?', 'It’s hidden for you right away, and we take a look. If a few people report it, it’s hidden for everyone.', 'Report', () => { conn.act({ type: 'reportPost', id: b.dataset.rep }); reported.add(b.dataset.rep); jset('fg.reported', [...reported].slice(-200)); renderBoard(); }));
 }
 function ago(t) { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; }
 
@@ -1997,8 +2071,6 @@ function openRename() {
 }
 
 function openMenu() {
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone = standaloneMode();
   const host = state.hostId === me && !state.official;
   const row = (id, icon, label, sub = '', extra = '') => `<button type="button" class="mRow" id="${id}" ${extra}><span class="mIc">${icon}</span><span class="mTx"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="mGo">›</span></button>`;
   dialog(`<div class="menuHead"><h2>${esc(state.name)}</h2><p class="fine">${esc(THEME_INFO[state.theme].label)} · ${state.garden.plants.length} plants · ${dur(state.garden.totalMin)} grown together</p></div>
@@ -2016,9 +2088,7 @@ function openMenu() {
       ${row('mSettings', '⚙️', 'Profile and settings')}
       ${row('mAvatar', '🧸', 'Character and pet')}
       ${row('mJourney', '📈', 'Journey and stats')}
-      ${row('mAlerts', '🔔', 'Alerts while I’m away', 'Round ends, pauses and pings')}
-      ${!standalone ? row('mInstall', '📲', 'Add to Home Screen', 'Full screen, like an app') : ''}
-      ${row('mRefresh', '🔄', 'Refresh the app', 'Loads the newest version')}
+      ${hasNative() ? '' : row('mAlerts', '🔔', 'Alerts while I’m away', 'Round ends, pauses and pings')}
     </div>
     <div class="dlgFoot"><button class="btn primary">Done</button></div>`, b => {
     const on = (id, fn) => b.querySelector('#' + id)?.addEventListener('click', fn);
@@ -2032,9 +2102,7 @@ function openMenu() {
     on('mCheer', () => { conn.act({ type: 'cheerAll' }); dlg.close(); });
     on('mPublic', () => { conn.act({ type: 'public', value: !state.isPublic }); dlg.close(); });
     on('mAlerts', async () => { try { await conn.enablePush(); toast('Alerts on. You’ll hear about pauses, round ends and pings while you’re away.'); } catch (e) { toast(e.message); } dlg.close(); });
-    on('mInstall', openInstall);
     on('mInvite', () => invite());
-    on('mRefresh', () => refreshApp());
     on('mUnlocks', () => dialog(`<h2>What grows next</h2><p class="fine">Every person in a round counts toward these.</p><div class="tidyList">${LANDMARKS.map(l => { const done = state.garden.totalMin >= l.at; return `<div class="tidyRow" style="cursor:default"><span>${done ? '✅' : '🌱'}</span><span></span><span><b>${esc(landmarkLabel(state.theme, l))}</b><small>${done ? 'Grown' : `${Math.max(0, l.at - Math.round(state.garden.totalMin))} min to go`}</small></span></div>`; }).join('')}</div><div class="dlgFoot"><button class="btn primary">Close</button></div>`));
   });
 }
@@ -2054,7 +2122,5 @@ addEventListener('online', () => { conn?.socket?.connected || conn?.socket?.conn
 
 boot().catch(err => {
   console.error(err);
-  const offline = !navigator.onLine;
-  $('loading').innerHTML = `<div class="seed"></div><p>${offline ? 'You’re offline. Connect to the internet to open your garden.' : 'The garden didn’t load this time.'}</p><button class="btn primary" id="retryBoot" type="button">Try again</button>`;
-  $('retryBoot').onclick = () => location.reload();
+  BloomLoading.fail('The garden didn’t load this time.', 'Try again', () => location.reload());
 });

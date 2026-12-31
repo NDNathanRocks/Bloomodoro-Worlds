@@ -12,7 +12,7 @@ if (!existsSync(client)) throw new Error('Run "npm install" in the main folder f
 
 rmSync(out, { recursive: true, force: true });
 // The service worker and link preview pictures are only for the website.
-const skip = f => /^(sw\.js|manifest\.webmanifest|og|_.*)$/.test(path.relative(path.join(root, 'public'), f));
+const skip = f => /^(sw\.js|admin\.(html|js)|manifest\.webmanifest|og|_.*)$/.test(path.relative(path.join(root, 'public'), f));
 cpSync(path.join(root, 'public'), out, { recursive: true, filter: f => !skip(f) });
 cpSync(client, path.join(out, 'socket.io/socket.io.esm.min.js'));
 

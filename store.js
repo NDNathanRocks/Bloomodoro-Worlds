@@ -69,6 +69,13 @@ class PgStore extends Cache {
   }
   putRoom(d) { if (this.gone.has(d.id)) return; this.rooms.set(d.id, d); this.mark('r', d.id); }
   async deleteRoom(id) { this.gone.add(id); this.rooms.delete(id); await this.pool.query('delete from fg_rooms where id = $1', [id]); }
+  // Every world that mentions a person, for when they delete their account.
+  async roomsWith(uid) {
+    const r = await this.pool.query('select id, data from fg_rooms where position($1 in data::text) > 0', [JSON.stringify(uid)]);
+    const out = new Map(r.rows.filter(x => !this.gone.has(x.id)).map(x => [x.id, this.rooms.get(x.id) || x.data]));
+    for (const [id, d] of this.rooms) if (JSON.stringify(d).includes(JSON.stringify(uid))) out.set(id, d);
+    return [...out.values()];
+  }
   async getMeta(id) { const r = await this.pool.query('select data from fg_meta where id = $1', [id]); return r.rows[0]?.data || null; }
   async putMeta(id, data) { await this.pool.query('insert into fg_meta (id, data, updated_at) values ($1, $2, now()) on conflict (id) do update set data = excluded.data, updated_at = now()', [id, data]); }
   async listRooms() { const r = await this.pool.query("select data from fg_rooms where data->>'isPublic' = 'true' or data ? 'official' order by updated_at desc limit 60"); return r.rows.map(x => x.data); }
@@ -110,6 +117,7 @@ class FileStore extends Cache {
   async getRoom(id) { return this.rooms.get(id) || null; }
   putRoom(d) { if (this.gone.has(d.id)) return; this.rooms.set(d.id, d); this.mark('r', d.id); }
   async deleteRoom(id) { this.gone.add(id); this.rooms.delete(id); this.mark('r', id); }
+  async roomsWith(uid) { return [...this.rooms.values()].filter(d => JSON.stringify(d).includes(JSON.stringify(uid))); }
   async getMeta(id) { return this.meta?.[id] || null; }
   async putMeta(id, data) { (this.meta ||= {})[id] = data; this.mark('m', id); }
   async listRooms() { return [...this.rooms.values()].filter(r => r.isPublic || r.official).slice(0, 60); }

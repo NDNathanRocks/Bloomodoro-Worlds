@@ -42,10 +42,11 @@ the same timer, and their characters (and pets) tend a 3D garden that grows ever
 - **Sound moods** made live in the browser: World sounds, Lo-fi cafe, Rainy cabin, Forest
   morning, Ocean night and Deep focus, with music volume and a fine-tune mixer.
 - **Lock screen timer:** while sound is on, the round shows on the phone's lock screen with a
-  progress bar (Media Session). On a Home Screen install (iOS 16.4+, Android, desktop) you can
-  turn on alerts for when a round ends or someone pauses while you're away (Web Push).
-- **Installable:** Add to Home Screen on iPhone or Android, or install from Chrome on a laptop.
-- **Sign in** with Google, or as a guest. A guest's progress moves over the first time they
+  progress bar (Media Session). In browsers that support it you can turn on alerts for
+   when a round ends or someone pauses while you're away (Web Push).
+- **Works offline:** with no connection you focus in your own world, and finished rounds are
+  saved and counted once you're back online.
+- **Sign in** with Google, with Apple in the iPhone app, or as a guest. A guest's progress moves over the first time they
   sign in with Google.
 
 ## Run it locally
@@ -112,7 +113,6 @@ on a Mac for the simulator (`.github/workflows/ios.yml`), with no Apple account 
 - **Character editor**: tabs for Look, Hats, Extras and Pets, a big live preview, item tiles that show what you're wearing, locks that say how far away they are, and a Surprise me button.
 - **Keeps playing with the screen off**: your sound mood is recorded into a loop the phone plays like music, so ambience continues when the phone is locked.
 - **Strict mode**: quick trips of up to 30 seconds at a time are fine; a longer stretch away wilts your sprout for that round (no plant, no XP). A push alert reminds you to come back. On iPhone, Guided Access gives a real lock.
-- **Add to Home Screen** prompt with step-by-step help for iPhone and Android.
 - **Daily quests**, **focus tags** ("where your time goes"), a **friends weekly leaderboard**, a **streak chip** and a **breathing exercise** on breaks.
 - **Social bar**: React (emoji in Cheer, Kind, Calm and Feels groups plus Recent), Emote (your character acts it out), Thought (a bubble with quick ideas) and Aim (your goal and tag for the round, and what everyone else is working on).
 - **Safety**: rate limits per network, bot checks on sign-up, socket origin checks and connection caps, longer world codes and cut-offs for code guessing, strict security headers (CSP, no framing, HSTS), reserved names, put-down and threat detection, look-alike letter tricks caught, slow mode for brand-new players in open worlds, block, report (several reports remove someone for an hour), host remove or ban, and locked worlds.

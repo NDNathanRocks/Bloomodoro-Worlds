@@ -7,16 +7,22 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak } from './public/js/room.js';
-import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests } from './public/js/progression.js';
+import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson } from './public/js/room.js';
+import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests, newUnlocks, TAGS } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
 import { grantDrop, owned, LOOT_BY_ID } from './public/js/loot.js';
 import { openStore } from './store.js';
 import webpush from 'web-push';
+import { verifyApple, appleAccess } from './signin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+// The iPhone app signs in with its own Google client. Its ID is public, like the one above.
+const GOOGLE_IOS_CLIENT_ID = process.env.GOOGLE_IOS_CLIENT_ID || '';
+const APPLE_APP = 'com.bloomodoro.worlds';
+const SUPPORT = /^[^\s@<>"]+@[^\s@<>"]+$/.test(process.env.SUPPORT_EMAIL || '') ? process.env.SUPPORT_EMAIL : '';
+const ADMIN_KEY = (process.env.ADMIN_KEY || '').length >= 16 ? process.env.ADMIN_KEY : '';
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 if (!process.env.SESSION_SECRET) console.warn('SESSION_SECRET not set: sign-ins reset when the server restarts.');
 
@@ -64,10 +70,18 @@ function verify(token) {
   if (!mac || mac.length !== good.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(good))) return null;
   try { return JSON.parse(Buffer.from(body, 'base64url').toString()); } catch { return null; }
 }
-const google = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
+const googleIds = [GOOGLE_CLIENT_ID, GOOGLE_IOS_CLIENT_ID].filter(Boolean);
+const google = googleIds.length ? new OAuth2Client() : null;
+let apple = null;
+try { apple = appleAccess({ keyId: process.env.APPLE_SIGNIN_KEY_ID, teamId: process.env.APPLE_TEAM_ID, privateKey: process.env.APPLE_SIGNIN_KEY, clientId: APPLE_APP }); }
+catch { console.error('APPLE_SIGNIN_KEY could not be read, so deleting an account will not tell Apple.'); }
+const accountKind = id => id.startsWith('g_') ? 'google' : id.startsWith('a_') ? 'apple' : 'guest';
 
+// A first name from Google or Apple, if it passes the same rules as any other name.
+const friendly = name => { const n = moderate(String(name || '').slice(0, 24), { where: 'name' }); return n.ok ? n.text : 'Friend'; };
 async function userRecord(id, defaults = {}) {
   let u = await store.getUser(id);
+  if (u?.banned) return u;
   if (!u || u.deleted) { u = { id, name: defaults.name || 'Friend', avatar: null, stats: emptyStats(), rooms: [], created: Date.now() }; store.putUser(u); }
   u.stats = { ...emptyStats(), ...u.stats };
   return u;
@@ -82,7 +96,7 @@ const friendCode = id => `${id}.${crypto.createHmac('sha256', SECRET).update('fr
 const fromFriendCode = code => { const s = String(code || ''), i = s.lastIndexOf('.'); if (i < 1) return null; const id = s.slice(0, i); const good = friendCode(id); return good.length === s.length && crypto.timingSafeEqual(Buffer.from(good), Buffer.from(s)) ? id : null; };
 const photo = u => u.pic?.kind === 'google' && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(u.picture || '') ? u.picture : '';
 function publicUser(u) {
-  return { id: u.id, name: u.name, avatar: u.avatar, stats: u.stats, picture: u.picture || '', google: u.id.startsWith('g_'), rooms: (u.rooms || []).slice(-8), roomNames: u.roomNames || {}, pic: cleanPic(u.pic), about: u.about || '', privacy: cleanPrivacy(u.privacy), friendCode: friendCode(u.id) };
+  return { id: u.id, name: u.name, avatar: u.avatar, stats: u.stats, picture: u.picture || '', google: u.id.startsWith('g_'), account: accountKind(u.id), blocked: (u.blocked || []).map(id => ({ id, name: u.blockedNames?.[id] || 'Someone' })), rooms: (u.rooms || []).slice(-8), roomNames: u.roomNames || {}, pic: cleanPic(u.pic), about: u.about || '', privacy: cleanPrivacy(u.privacy), friendCode: friendCode(u.id) };
 }
 
 // ---------------------------------------------------------------- http
@@ -150,23 +164,50 @@ app.use('/api/', (req, res, next) => {
 });
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'Something went wrong on the server.' }); });
 
-app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, live: true, store: store.kind, build: VERSION }));
+app.get('/api/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID, googleIosClientId: GOOGLE_IOS_CLIENT_ID, apple: true, support: SUPPORT, live: true, store: store.kind, build: VERSION }));
+
+// Carry a guest's progress over the first time they sign in.
+async function bringGuest(u, guestToken) {
+  const guest = verify(guestToken);
+  if (guest?.kind !== 'guest' || guest.id === u.id || u.mergedFrom) return;
+  const g = await store.getUser(guest.id);
+  if (!g || g.deleted || (g.stats?.xp || 0) <= (u.stats.xp || 0)) return;
+  u.stats = g.stats; u.avatar = g.avatar; u.rooms = [...new Set([...(g.rooms || []), ...(u.rooms || [])])]; u.mergedFrom = guest.id;
+  if (g.name) u.name = g.name;
+  // the worlds they planted stay theirs
+  for (const id of g.rooms || []) {
+    const live = rooms.get(id), d = live || await store.getRoom(id);
+    if (d?.hostId !== g.id) continue;
+    if (live) { live.hostId = u.id; live.allow.push(u.id); live.changed(); } else store.putRoom({ ...d, hostId: u.id, allow: [...(d.allow || []), u.id] });
+  }
+}
+const signedIn = (res, u, kind) => res.json({ token: sign({ id: u.id, kind, iat: Date.now() }), user: publicUser(u) });
+const BANNED = 'This account was closed for breaking the rules.';
 
 app.post('/api/auth/google', limit('google', 20, 10 * 60000), wrap(async (req, res) => {
   if (!google) return res.status(400).json({ error: 'Google sign-in is not set up on this server yet.' });
   let p;
-  try { p = (await google.verifyIdToken({ idToken: req.body?.credential, audience: GOOGLE_CLIENT_ID })).getPayload(); }
+  try { p = (await google.verifyIdToken({ idToken: req.body?.credential, audience: googleIds })).getPayload(); }
   catch { return res.status(401).json({ error: 'That Google sign-in could not be verified.' }); }
-  const u = await userRecord('g_' + p.sub, { name: (p.given_name || p.name || 'Friend').slice(0, 24) });
+  const u = await userRecord('g_' + p.sub, { name: friendly(p.given_name || p.name) });
+  if (u.banned) return res.status(403).json({ error: BANNED });
   u.picture = p.picture || '';
-  // Carry a guest's progress over the first time they sign in with Google.
-  const guest = verify(req.body?.guestToken);
-  if (guest?.kind === 'guest' && guest.id !== u.id && !u.mergedFrom) {
-    const g = await store.getUser(guest.id);
-    if (g && (g.stats?.xp || 0) > (u.stats.xp || 0)) { u.stats = g.stats; u.avatar = g.avatar; u.rooms = [...new Set([...(g.rooms || []), ...(u.rooms || [])])]; u.mergedFrom = guest.id; }
-  }
+  await bringGuest(u, req.body?.guestToken);
   store.putUser(u);
-  res.json({ token: sign({ id: u.id, kind: 'google', iat: Date.now() }), user: publicUser(u) });
+  signedIn(res, u, 'google');
+}));
+
+app.post('/api/auth/apple', limit('apple', 20, 10 * 60000), wrap(async (req, res) => {
+  const b = req.body || {};
+  let sub;
+  try { sub = await verifyApple(b.credential, { nonce: b.nonce, audience: APPLE_APP }); }
+  catch (e) { console.warn('apple sign-in', e.message); return res.status(401).json({ error: 'That Apple sign-in could not be verified.' }); }
+  const u = await userRecord('a_' + sub, { name: friendly(b.name) }); // Apple only shares a name the first time
+  if (u.banned) return res.status(403).json({ error: BANNED });
+  if (apple && b.code) { const t = await apple.keep(String(b.code)).catch(() => ''); if (t) u.appleToken = t; }
+  await bringGuest(u, b.guestToken);
+  store.putUser(u);
+  signedIn(res, u, 'apple');
 }));
 
 app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res) => {
@@ -178,6 +219,7 @@ app.post('/api/auth/guest', limit('guest', 12, 10 * 60000), wrap(async (req, res
   if (!prev && !rate('newguest:' + ipOf(req), 6, 60 * 60000)) return res.status(429).json({ error: 'Too many new players from this network. Please wait a bit, or sign in with Google.' });
   const id = prev?.id || 'u_' + crypto.randomBytes(9).toString('base64url');
   const u = await userRecord(id, { name: nm.text });
+  if (u.banned) return res.status(403).json({ error: BANNED });
   if (prev && u.name !== nm.text) u.name = nm.text;
   if (!u.created) u.created = Date.now();
   store.putUser(u);
@@ -206,7 +248,7 @@ app.post('/api/auth/redeem', limit('redeem', 10, 10 * 60000), wrap(async (req, r
   if (!v || v.exp < Date.now()) { if (v) linkCodes.delete(code); return res.status(400).json({ error: 'That code didn’t work. Codes last 10 minutes and work once, so make a fresh one.' }); }
   linkCodes.delete(code);
   const u = await store.getUser(v.uid); if (!u || u.deleted) return res.status(400).json({ error: 'That account is gone.' });
-  res.json({ token: sign({ id: u.id, kind: u.id.startsWith('g_') ? 'google' : 'guest', iat: Date.now() }), user: publicUser(u) });
+  res.json({ token: sign({ id: u.id, kind: accountKind(u.id), iat: Date.now() }), user: publicUser(u) });
 }));
 
 // Profile and settings.
@@ -226,13 +268,114 @@ app.post('/api/profile', limit('profile', 30, 10 * 60000), wrap(async (req, res)
   res.json({ user: publicUser(u) });
 }));
 // Delete everything we keep about you.
-app.post('/api/account/delete', limit('del', 5, 60 * 60000), wrap(async (req, res) => {
-  const u = await authUser(req); if (!u) return res.status(401).json({ error: 'signed out' });
+async function eraseUser(u) {
+  if (u.appleToken && apple) await apple.remove(u.appleToken).catch(e => console.error('apple revoke', e.message));
+  const ids = [u.id, u.mergedFrom].filter(Boolean), socks = [...userSockets.get(u.id) || []];
   for (const id of u.friends || []) { const f = await store.getUser(id); if (f) { f.friends = (f.friends || []).filter(x => x !== u.id); store.putUser(f); } }
-  store.putUser({ id: u.id, deleted: true, name: 'Deleted', stats: emptyStats(), created: Date.now() });
-  for (const s of userSockets.get(u.id) || []) s.disconnect(true);
+  // Take their name, posts and look out of every world they were in.
+  for (const id of ids) for (const saved of await store.roomsWith(id)) {
+    const live = rooms.get(saved.id), next = forgetPerson(live ? live.save() : saved, id);
+    // a world that only they ever used goes too
+    const onlyTheirs = !next.official && !next.isPublic && saved.hostId === id && saved.allow?.includes(id) && !next.allow.length;
+    if (live) { live.forget(id); if (onlyTheirs && !live.members.size) live.listeners.clear(); else live.changed(); }
+    if (onlyTheirs && !live?.members.size) { rooms.delete(saved.id); await store.deleteRoom(saved.id); }
+    else if (!live) store.putRoom(next);
+  }
+  // The records are emptied in place, because open connections still hold them and
+  // would otherwise write the old details back when they close.
+  for (const id of ids) {
+    const r = id === u.id ? u : await store.getUser(id); if (!r) continue;
+    const banned = r.banned; for (const k of Object.keys(r)) delete r[k];
+    Object.assign(r, { id, deleted: true, name: 'Deleted', stats: emptyStats() }, banned ? { banned } : {});
+    store.putUser(r);
+  }
+  for (const s of socks) s.disconnect(true);
+}
+app.post('/api/account/delete', limit('del', 5, 60 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  await eraseUser(u);
   res.json({ ok: true });
 }));
+
+// Block or unblock someone from anywhere, not only inside a shared world.
+async function setBlock(user, id, on, name = '') {
+  user.blocked = [...new Set((user.blocked || []).filter(x => x !== id).concat(on ? id : []))].slice(-300);
+  user.blockedNames = Object.fromEntries(Object.entries({ ...(user.blockedNames || {}), [id]: name || user.blockedNames?.[id] || 'Someone' }).filter(([k]) => user.blocked.includes(k)));
+  if (on) {
+    user.friends = (user.friends || []).filter(x => x !== id); user.friendReqs = (user.friendReqs || []).filter(x => x !== id);
+    const f = await store.getUser(id);
+    if (f && !f.deleted) { f.friends = (f.friends || []).filter(x => x !== user.id); f.friendReqs = (f.friendReqs || []).filter(x => x !== user.id); store.putUser(f); sendFriends(f.id).catch(() => {}); }
+    sendFriends(user.id).catch(() => {});
+  }
+  store.putUser(user);
+  for (const r of rooms.values()) { const m = r.members.get(user.id); if (m) m.blocked = new Set(user.blocked); }
+}
+app.post('/api/block', limit('block', 60, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  const id = String(req.body?.id || '').slice(0, 80); if (!id || id === u.id) return res.status(400).json({ error: 'Pick someone first.' });
+  const other = await store.getUser(id);
+  await setBlock(u, id, !!req.body?.on, other?.deleted ? '' : other?.name);
+  res.json({ user: publicUser(u) });
+}));
+
+// Rounds finished with no connection, sent in once the phone is back online. The phone
+// did the counting, so each one has to be a believable round that fits in real time.
+const OFFLINE_DAYS = 14, TAG_IDS = TAGS.map(t => t.id);
+// When someone was focusing lately, so the same time never counts twice.
+function markFocused(u, start, end) { u.focused = [...(u.focused || []).filter(([, b]) => b > Date.now() - (OFFLINE_DAYS + 1) * 86400000), [start, end]].slice(-300); }
+app.post('/api/offline', limit('offline', 20, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  const now = Date.now(), tz = Math.max(-900, Math.min(900, +req.body?.tz || 0));
+  const sent = (Array.isArray(req.body?.rounds) ? req.body.rounds : []).slice(0, 100)
+    .map(r => ({ at: Math.round(+r?.at), minutes: Math.round(+r?.minutes), strict: !!r?.strict, tag: TAG_IDS.includes(r?.tag) ? r.tag : '', room: String(r?.room || '').toLowerCase() }))
+    .filter(r => r.minutes >= 1 && r.minutes <= 180 && r.at <= now + 2 * 60000 && r.at > now - OFFLINE_DAYS * 86400000)
+    .sort((a, b) => a.at - b.at);
+  u.stats = { ...emptyStats(), ...u.stats };
+  let counted = 0, minutes = 0;
+  const drops = [];
+  const from = level(u), had = [...(u.stats.badges || [])];
+  for (const r of sent) {
+    // one round at a time, and never the same one twice
+    const start = r.at - r.minutes * 60000;
+    if ((u.focused || []).some(([a, b]) => start < b - 5000 && r.at > a + 5000)) continue;
+    markFocused(u, start, r.at);
+    const lt = new Date(r.at - tz * 60000);
+    creditRound(u.stats, { minutes: r.minutes, groupSize: 1, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: r.strict, tag: r.tag, uid: u.id });
+    const drop = grantDrop(u.stats, { minutes: r.minutes, groupSize: 1, strict: r.strict, theme: 'meadow' }, () => crypto.randomInt(0, 2 ** 32) / 2 ** 32);
+    if (drop) drops.push(drop);
+    counted++; minutes += r.minutes;
+    const saved = /^[a-z0-9]{4,12}$/.test(r.room) && (rooms.get(r.room) || await store.getRoom(r.room));
+    if (saved && !saved.official && saved.hostId === u.id) { const room = await getRoom(r.room); room.grow([{ id: u.id, color: u.avatar?.color }], r.minutes); room.changed(); }
+  }
+  store.putUser(u);
+  res.json({ counted, minutes, drops, user: publicUser(u), progress: { fromLevel: from, toLevel: level(u), newBadges: u.stats.badges.filter(b => !had.includes(b)), unlocks: newUnlocks(from, level(u), had, u.stats.badges) } });
+}));
+
+// ---------------------------------------------------------------- reports
+// Kept in the database with what was said, so a person can look and act on them.
+async function report(kind, { by, about, name, room, why = '', text = '', post = '' }) {
+  const all = (await store.getMeta('reports'))?.list || [], now = Date.now();
+  all.unshift({ id: crypto.randomBytes(6).toString('hex'), kind, by, about, name, room, why, text: String(text).slice(0, 1200), post, at: now });
+  await store.putMeta('reports', { list: all.filter(r => now - r.at < 90 * 86400000).slice(0, 500) });
+}
+let reporting = Promise.resolve();
+const inTurn = fn => { const p = reporting.then(fn); reporting = p.catch(e => console.error('reports', e.message)); return p; };
+const isAdmin = req => { const k = Buffer.from((req.get('authorization') || '').replace(/^Bearer /, '')), good = Buffer.from(ADMIN_KEY); return !!ADMIN_KEY && k.length === good.length && crypto.timingSafeEqual(k, good); };
+app.use('/api/admin', limit('admin', 60, 10 * 60000), (req, res, next) => isAdmin(req) ? next() : res.status(403).json({ error: ADMIN_KEY ? 'That key didn’t work.' : 'Set ADMIN_KEY on the server first (16 or more characters).' }));
+app.get('/api/admin/reports', wrap(async (req, res) => res.json({ reports: (await store.getMeta('reports'))?.list || [] })));
+app.post('/api/admin/reports', wrap(async (req, res) => inTurn(async () => {
+  const list = (await store.getMeta('reports'))?.list || [], r = list.find(x => x.id === req.body?.id);
+  if (!r) return res.status(404).json({ error: 'That report is gone.' });
+  const action = req.body?.action;
+  if (!['dismiss', 'remove', 'ban'].includes(action)) return res.status(400).json({ error: 'Unknown action.' });
+  if (r.post && action !== 'dismiss') {
+    const live = rooms.get(r.room), d = live || await store.getRoom(r.room);
+    if (d?.board) { d.board = d.board.filter(p => p.id !== r.post); live ? live.changed() : store.putRoom(d); }
+  }
+  if (action === 'ban') { const u = await store.getUser(r.about); if (u) { u.banned = Date.now(); await eraseUser(u); } }
+  await store.putMeta('reports', { list: list.filter(x => action === 'ban' ? x.about !== r.about : x.id !== r.id) });
+  res.json({ ok: true });
+})));
 
 app.get('/api/me', wrap(async (req, res) => {
   const t = verify((req.get('authorization') || '').replace(/^Bearer /, ''));
@@ -375,6 +518,11 @@ async function previewFor(req) {
   ].join('\n');
 }
 app.get(['/', '/index.html'], wrap(async (req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(indexHtml.replace('<!--OG-->', await previewFor(req))); }));
+// The contact address lives in one setting, so it is the same everywhere.
+for (const page of ['privacy', 'terms']) {
+  const html = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', page + '.html'), 'utf8').replaceAll('__SUPPORT__', SUPPORT ? `<a href="mailto:${attr(SUPPORT)}">${attr(SUPPORT)}</a>` : 'the support address on the app’s App Store page');
+  app.get(`/${page}.html`, (req, res) => res.set('Cache-Control', 'no-cache').type('html').send(html));
+}
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', setHeaders(res, p) { if (/(\.html|\.js|\.css|\.webmanifest)$/.test(p)) res.set('Cache-Control', 'no-cache'); else if (/\.woff2$/.test(p)) res.set('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 
 // ---------------------------------------------------------------- rooms
@@ -457,10 +605,11 @@ const socketsOf = (roomId, uid) => [...(io.sockets.adapter.rooms.get(roomId) || 
 async function creditFocus(room, { minutes, members, groupSize, strict = [], tags = {} }) {
   for (const uid of members) {
     const u = await store.getUser(uid);
-    if (!u) continue;
+    if (!u || u.deleted) continue;
     u.stats = { ...emptyStats(), ...u.stats };
     const lt = localTime(room.members.get(uid)?.tz);
     const r = creditRound(u.stats, { minutes, groupSize, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: strict.includes(uid), tag: tags[uid] || '', uid });
+    markFocused(u, Date.now() - minutes * 60000, Date.now());
     // a collectible may drop: rarer the longer the round
     const drop = grantDrop(u.stats, { minutes, groupSize, strict: strict.includes(uid), theme: room.theme }, () => crypto.randomInt(0, 2 ** 32) / 2 ** 32);
     if (drop) { r.drop = drop; r.toLevel = levelFromXp(u.stats.xp); }
@@ -505,7 +654,7 @@ async function friendList(u) {
     list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), seen: shows ? (userSockets.has(id) ? Date.now() : f.lastSeen || 0) : 0, pinged: (u.pinged || {})[id] || 0, roomId: rid || '', roomName: r?.name || '', avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
   }
   const reqs = [];
-  for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f) reqs.push({ id, name: f.name }); }
+  for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f && !f.deleted) reqs.push({ id, name: f.name }); }
   return { friends: list, requests: reqs };
 }
 async function sendFriends(uid) {
@@ -601,11 +750,14 @@ io.on('connection', socket => {
     if (!room || !msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
     if (socket.data.kickedFrom === room.id || !room.members.has(user.id)) { room = null; return; }
     if (msg.type === 'block' || msg.type === 'report') {
-      const id = String(msg.to || '').slice(0, 40); if (!id || id === user.id) return;
-      const set = new Set(user.blocked || []);
-      if (msg.type === 'report' || msg.on) set.add(id); else set.delete(id);
-      user.blocked = [...set].slice(-300); store.putUser(user);
-      if (msg.type === 'report') console.log(JSON.stringify({ kind: 'report', room: room.id, by: user.id, about: id, why: String(msg.why || '').slice(0, 40), at: new Date().toISOString() }));
+      const id = String(msg.to || '').slice(0, 80); if (!id || id === user.id) return;
+      const them = room.members.get(id);
+      if (msg.type === 'report' && them && rate('report:' + user.id, 20, 3600000)) inTurn(() => report('person', { by: user.id, about: id, name: them.name, room: room.id, why: String(msg.why || '').slice(0, 40), text: [them.about && 'About: ' + them.about, them.intent && 'Working on: ' + them.intent, ...(them.said || [])].filter(Boolean).join('\n') }));
+      await setBlock(user, id, msg.type === 'report' || !!msg.on, them?.name || room.board.find(p => p.uid === id)?.name);
+    }
+    if (msg.type === 'reportPost') {
+      const p = room.board.find(x => x.id === msg.id);
+      if (p && p.uid !== user.id && !p.reports?.includes(user.id) && rate('report:' + user.id, 20, 3600000)) inTurn(() => report('post', { by: user.id, about: p.uid, name: p.name, room: room.id, text: p.text, post: p.id }));
     }
     if (msg.type === 'move') { const now = Date.now(); if (now - (socket.data.lastMove || 0) < 60) return; socket.data.lastMove = now; }
     else if (limited()) return;
@@ -742,6 +894,7 @@ io.on('connection', socket => {
   on('leave', () => { if (room) { socket.leave(room.id); room.leave(user.id); room = null; where.delete(user.id); tellFriends(user).catch(() => {}); } });
   on('disconnect', () => {
     userSockets.get(user.id)?.delete(socket);
+    if (user.deleted) { if (!userSockets.get(user.id)?.size) userSockets.delete(user.id); where.delete(user.id); return; }
     if (!userSockets.get(user.id)?.size) { userSockets.delete(user.id); where.delete(user.id); user.lastSeen = Date.now(); store.putUser(user); tellFriends(user).catch(() => {}); }
     if (!room) return;
     if (!socketsOf(room.id, user.id).length) room.drop(user.id);

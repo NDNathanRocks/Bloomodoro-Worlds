@@ -9,6 +9,7 @@ import WebKit
 class BloomViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(BloomLivePlugin())
+        bridge?.registerPluginInstance(BloomNativePlugin())
         #if DEBUG
         if ProcessInfo.processInfo.environment["BLOOM_SELFTEST"] == "1" { runSelfTest() }
         // A round with no music playing, which iOS draws in its wider form.
