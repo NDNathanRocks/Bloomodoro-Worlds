@@ -7,10 +7,11 @@ import { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson } from './public/js/room.js';
+import { RoomCore, THEMES, emptyStats, cleanAvatar, creditRound, streak, forgetPerson, reviveIn, weekOf } from './public/js/room.js';
 import { levelFromXp, PUBLIC_WORLD_LEVEL, PUBLIC_WORLD_LIMIT, bumpDaily, claimQuests, newUnlocks, TAGS } from './public/js/progression.js';
 import { moderate } from './public/js/moderation.js';
 import { grantDrop, owned, LOOT_BY_ID } from './public/js/loot.js';
+import { openNest, syncEggs, grantEgg, hatchEgg, eggNext } from './public/js/eggs.js';
 import { openStore } from './store.js';
 import webpush from 'web-push';
 import { verifyApple, appleAccess } from './signin.js';
@@ -85,10 +86,13 @@ async function userRecord(id, defaults = {}) {
   let u = await store.getUser(id);
   if (u?.banned) return u;
   if (!u || u.deleted) { u = { id, name: defaults.name || 'Friend', avatar: null, stats: emptyStats(), rooms: [], created: Date.now() }; store.putUser(u); }
-  u.stats = { ...emptyStats(), ...u.stats };
+  fillStats(u);
   return u;
 }
 const level = u => levelFromXp(u.stats.xp || 0);
+const luck = () => crypto.randomInt(0, 2 ** 32) / 2 ** 32;
+// Someone's stats with nothing missing, and any egg a level or milestone has earned them.
+function fillStats(u) { u.stats = { ...emptyStats(), ...u.stats }; openNest(u.stats); syncEggs(u.stats, Date.now()); return u; }
 const PIC_EMOJI = ['🌸', '🌱', '🍵', '🦊', '🐱', '🐻', '🐸', '🦉', '🌙', '⭐', '🔥', '🎧', '💪', '📚', '🎨', '🌈', '🍓', '☕'];
 const PIC_BG = ['#ffd9cc', '#ffe8a8', '#d8f0c8', '#cfe8ff', '#e6dcff', '#ffd6e8', '#2b2440', '#f6efe4'];
 const cleanPic = p => p?.kind === 'emoji' && PIC_EMOJI.includes(p.emoji) ? { kind: 'emoji', emoji: p.emoji, bg: PIC_BG.includes(p.bg) ? p.bg : PIC_BG[0] } : p?.kind === 'google' ? { kind: 'google' } : { kind: 'char' };
@@ -174,7 +178,7 @@ async function bringGuest(u, guestToken) {
   if (guest?.kind !== 'guest' || guest.id === u.id || u.mergedFrom) return;
   const g = await store.getUser(guest.id);
   if (!g || g.deleted || (g.stats?.xp || 0) <= (u.stats.xp || 0)) return;
-  u.stats = g.stats; u.avatar = g.avatar; u.rooms = [...new Set([...(g.rooms || []), ...(u.rooms || [])])]; u.mergedFrom = guest.id;
+  u.stats = g.stats; fillStats(u); u.avatar = g.avatar; u.rooms = [...new Set([...(g.rooms || []), ...(u.rooms || [])])]; u.mergedFrom = guest.id;
   if (g.name) u.name = g.name;
   // the worlds they planted stay theirs
   for (const id of g.rooms || []) {
@@ -265,7 +269,7 @@ app.post('/api/profile', limit('profile', 30, 10 * 60000), wrap(async (req, res)
   }
   if (b.pic) u.pic = cleanPic(b.pic);
   if (b.privacy) u.privacy = cleanPrivacy(b.privacy);
-  u.stats = { ...emptyStats(), ...u.stats };
+  fillStats(u);
   store.putUser(u);
   res.json({ user: publicUser(u) });
 }));
@@ -329,29 +333,74 @@ app.post('/api/offline', limit('offline', 20, 10 * 60000), wrap(async (req, res)
   const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
   const now = Date.now(), tz = Math.max(-900, Math.min(900, +req.body?.tz || 0));
   const sent = (Array.isArray(req.body?.rounds) ? req.body.rounds : []).slice(0, 100)
-    .map(r => ({ at: Math.round(+r?.at), minutes: Math.round(+r?.minutes), strict: !!r?.strict, tag: TAG_IDS.includes(r?.tag) ? r.tag : '', room: String(r?.room || '').toLowerCase() }))
+    .map(r => ({ broke: r?.broke === true, at: Math.round(+r?.at), minutes: Math.round(+r?.minutes), strict: !!r?.strict, tag: TAG_IDS.includes(r?.tag) ? r.tag : '', room: String(r?.room || '').toLowerCase() }))
     .filter(r => r.minutes >= 1 && r.minutes <= 180 && r.at <= now + 2 * 60000 && r.at > now - OFFLINE_DAYS * 86400000)
     .sort((a, b) => a.at - b.at);
-  u.stats = { ...emptyStats(), ...u.stats };
+  fillStats(u);
   let counted = 0, minutes = 0;
-  const drops = [];
+  const drops = [], eggs = [];
   const from = level(u), had = [...(u.stats.badges || [])];
   for (const r of sent) {
     // one round at a time, and never the same one twice
     const start = r.at - r.minutes * 60000;
+    const own = async () => { const s = /^[a-z0-9]{4,12}$/.test(r.room) && (rooms.get(r.room) || await store.getRoom(r.room)); return s && !s.official && s.hostId === u.id ? getRoom(r.room) : null; };
+    if (r.broke) { // a strict round that was left: nothing to count, but the plant wilted there
+      const room = await own(); if (room?.wilt({ id: u.id, avatar: u.avatar }, now)) { noteWilt(u, room.id); room.changed(); }
+      continue;
+    }
     if ((u.focused || []).some(([a, b]) => start < b - 5000 && r.at > a + 5000)) continue;
     markFocused(u, start, r.at);
     const lt = new Date(r.at - tz * 60000);
     creditRound(u.stats, { minutes: r.minutes, groupSize: 1, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: r.strict, tag: r.tag, uid: u.id });
-    const drop = grantDrop(u.stats, { minutes: r.minutes, groupSize: 1, strict: r.strict, theme: 'meadow' }, () => crypto.randomInt(0, 2 ** 32) / 2 ** 32);
+    const drop = grantDrop(u.stats, { minutes: r.minutes, groupSize: 1, strict: r.strict, theme: 'meadow' }, luck);
     if (drop) drops.push(drop);
+    const egg = grantEgg(u.stats, { minutes: r.minutes }, luck, now); if (egg) eggs.push(egg);
+    eggs.push(...syncEggs(u.stats, now));
     counted++; minutes += r.minutes;
-    const saved = /^[a-z0-9]{4,12}$/.test(r.room) && (rooms.get(r.room) || await store.getRoom(r.room));
-    if (saved && !saved.official && saved.hostId === u.id) { const room = await getRoom(r.room); room.grow([{ id: u.id, color: u.avatar?.color }], r.minutes); room.changed(); }
+    const room = await own(); if (room) { room.grow([{ id: u.id, color: u.avatar?.color }], r.minutes, r.at); room.changed(); }
+    if (r.strict) await reviveAll(u);
   }
   store.putUser(u);
-  res.json({ counted, minutes, drops, user: publicUser(u), progress: { fromLevel: from, toLevel: level(u), newBadges: u.stats.badges.filter(b => !had.includes(b)), unlocks: newUnlocks(from, level(u), had, u.stats.badges) } });
+  res.json({ counted, minutes, drops, eggs, user: publicUser(u), progress: { fromLevel: from, toLevel: level(u), newBadges: u.stats.badges.filter(b => !had.includes(b)), unlocks: newUnlocks(from, level(u), had, u.stats.badges) } });
 }));
+
+// ---------------------------------------------------------------- eggs
+app.post('/api/egg/:action', limit('egg', 60, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  fillStats(u);
+  const id = String(req.body?.id || ''), before = level(u);
+  if (req.params.action === 'next') { if (!eggNext(u.stats, id)) return res.status(400).json({ error: 'That egg isn’t waiting any more.' }); store.putUser(u); return res.json({ stats: u.stats }); }
+  if (req.params.action !== 'hatch') return res.status(404).json({ error: 'Unknown action.' });
+  const hatched = hatchEgg(u.stats, id, luck, Date.now());
+  if (!hatched) return res.status(400).json({ error: 'That egg needs a little longer.' });
+  const eggs = syncEggs(u.stats, Date.now());
+  store.putUser(u);
+  for (const room of rooms.values()) { const m = room.members.get(u.id); if (m) { m.owned = owned(u.stats); m.level = level(u); } }
+  for (const s of userSockets.get(u.id) || []) s.emit('stats', u.stats);
+  res.json({ hatched, stats: u.stats, progress: { fromLevel: before, toLevel: level(u), newBadges: [], unlocks: newUnlocks(before, level(u), u.stats.badges, u.stats.badges), eggs } });
+}));
+
+// ---------------------------------------------------------------- strict mode
+// The iPhone app says so when it was left because the phone was locked. The phone isn't being used, so that's fine.
+app.post('/api/locked', limit('locked', 120, 10 * 60000), wrap(async (req, res) => {
+  const u = await authUser(req); if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
+  rooms.get(String(req.body?.room || ''))?.phoneLocked(u.id);
+  res.json({ ok: true });
+}));
+// Where someone's wilted plants are, so the next strict round they finish anywhere brings them back.
+function noteWilt(u, roomId) { u.stats.wilts = [...new Set([...(u.stats.wilts || []), roomId])].slice(-20); store.putUser(u); }
+async function brokeStrict(room, id) {
+  const u = await store.getUser(id); if (!u || u.deleted) return;
+  noteWilt(fillStats(u), room.id);
+  for (const s of userSockets.get(id) || []) { s.emit('stats', u.stats); if (!s.rooms.has(room.id)) s.emit('strictLost', { roomName: room.name }); }
+}
+async function reviveAll(u) {
+  const list = u.stats.wilts || []; u.stats.wilts = [];
+  for (const id of list) {
+    const live = rooms.get(id), d = live || await store.getRoom(id);
+    if (d && reviveIn(d.garden, u.id)) { if (live) live.changed(); else store.putRoom(d); }
+  }
+}
 
 // ---------------------------------------------------------------- reports
 // Kept in the database with what was said, so a person can look and act on them.
@@ -383,7 +432,7 @@ app.get('/api/me', wrap(async (req, res) => {
   const t = verify((req.get('authorization') || '').replace(/^Bearer /, ''));
   const u = t && await store.getUser(t.id);
   if (!u || u.deleted) return res.status(401).json({ error: 'signed out' });
-  u.stats = { ...emptyStats(), ...u.stats };
+  fillStats(u);
   res.json({ user: publicUser(u) });
 }));
 
@@ -431,7 +480,7 @@ app.get('/api/myworlds', wrap(async (req, res) => {
     if (!d || d.official || (d.bans && d.bans[u.id] != null)) continue;
     keep.unshift(id);
     const online = live ? [...live.members.values()].filter(m => m.online).length : 0;
-    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online, at: u.roomAt?.[id] || 0 });
+    out.push({ id, name: d.name, theme: d.theme, plants: d.garden?.plants?.length || 0, totalMin: Math.round(d.garden?.totalMin || 0), sessions: d.garden?.sessions || 0, mine: d.hostId === u.id, isPublic: !!d.isPublic, online, at: u.roomAt?.[id] || 0, week: d.garden ? weekOf(d.garden, Date.now()) : null });
   }
   // tidy away worlds that were deleted or that you can no longer open
   if (keep.length !== (u.rooms || []).length) { u.rooms = keep; store.putUser(u); }
@@ -486,6 +535,12 @@ app.post('/api/push/unsubscribe', wrap(async (req, res) => {
   u.push = (u.push || []).filter(x => x.endpoint !== req.body?.endpoint); store.putUser(u); res.json({ ok: true });
 }));
 
+// Tells iPhones that invite and friend links belong to the app. Apple reads this file itself.
+app.get('/.well-known/apple-app-site-association', (req, res) => {
+  const team = process.env.APPLE_TEAM_ID;
+  if (!team) return res.status(404).end();
+  res.json({ applinks: { details: [{ appIDs: [`${team}.${APPLE_APP}`], components: [{ '/': '/', '?': { room: '?*' } }, { '/': '/', '?': { friend: '?*' } }, { '/': '/r/*' }] }] } });
+});
 app.get('/healthz', (req, res) => res.send('ok'));
 app.get(/^\/r\/([A-Za-z0-9]{4,12})$/, (req, res) => res.redirect(302, '/?room=' + req.params[0].toLowerCase()));
 // The page names its files with this version, so a new deploy never mixes with an old cached style.
@@ -559,7 +614,12 @@ async function getRoom(id, create = null) {
   const room = new RoomCore({ id, name: create?.name, theme: create?.theme, saved, hostId: create?.hostId, isPublic: create?.isPublic, official: create?.official });
   if (!saved && create?.settings) room.settings = { ...room.settings, ...create.settings };
   room.on((type, data) => {
-    if (type === 'state') { io.to(id).emit('state', data); store.putRoom(room.save()); }
+    if (type === 'state') {
+      io.to(id).emit('state', data); store.putRoom(room.save());
+      // Friends see who is focusing, so tell them when a round starts, stops or pauses.
+      const now = data.phase + !!data.pausedLeft;
+      if (room.told !== now) { room.told = now; for (const m of room.members.values()) if (m.online) store.getUser(m.id).then(u => u && tellFriends(u)).catch(() => {}); }
+    }
     else if (type === 'fx') {
       io.to(id).emit('fx', data);
       if (data.kind === 'paused') pushRoom(room, { title: `${data.name} paused the timer`, body: `${room.name} is on hold for everyone.` }, data.from);
@@ -571,14 +631,15 @@ async function getRoom(id, create = null) {
     }
     else if (type === 'move') io.to(id).emit('move', data);
     else if (type === 'kick') for (const s of socketsOf(id, data.id)) { s.emit('kicked', { text: data.text }); s.leave(id); s.data.kickedFrom = id; }
+    else if (type === 'broke') brokeStrict(room, data.id).catch(e => console.error('strict', e));
     else if (type === 'focusDone') creditFocus(room, data).catch(e => console.error('credit', e));
     else if (type === 'arcadeDone') (async () => {
       for (const uid of data.players) {
         const u = await store.getUser(uid); if (!u || u.deleted) continue;
-        u.stats = { ...emptyStats(), ...u.stats };
+        fillStats(u);
         const day = localTime(room.members.get(uid)?.tz).toISOString().slice(0, 10), from = level(u);
         bumpDaily(u.stats, day, 'games');
-        const q = claimQuests(u.stats, uid, day); store.putUser(u);
+        const q = claimQuests(u.stats, uid, day); store.putUser(fillStats(u));
         if (q.fresh.length) for (const s of socketsOf(id, uid)) { s.emit('stats', u.stats); s.emit('progress', { fromLevel: from, toLevel: level(u), newBadges: [], unlocks: [], quests: q }); }
       }
     })().catch(e => console.error('arcade', e));
@@ -608,13 +669,18 @@ async function creditFocus(room, { minutes, members, groupSize, strict = [], tag
   for (const uid of members) {
     const u = await store.getUser(uid);
     if (!u || u.deleted) continue;
-    u.stats = { ...emptyStats(), ...u.stats };
+    fillStats(u);
+    // Being in two worlds at once doesn't make the time count twice.
+    const end = Date.now(), start = end - minutes * 60000;
+    if ((u.focused || []).reduce((a, [x, y]) => a + Math.max(0, Math.min(y, end) - Math.max(x, start)), 0) > (end - start) / 2) continue;
     const lt = localTime(room.members.get(uid)?.tz);
     const r = creditRound(u.stats, { minutes, groupSize, day: lt.toISOString().slice(0, 10), localHour: lt.getUTCHours(), strict: strict.includes(uid), tag: tags[uid] || '', uid });
     markFocused(u, Date.now() - minutes * 60000, Date.now());
     // a collectible may drop: rarer the longer the round
-    const drop = grantDrop(u.stats, { minutes, groupSize, strict: strict.includes(uid), theme: room.theme }, () => crypto.randomInt(0, 2 ** 32) / 2 ** 32);
+    const drop = grantDrop(u.stats, { minutes, groupSize, strict: strict.includes(uid), theme: room.theme }, luck);
     if (drop) { r.drop = drop; r.toLevel = levelFromXp(u.stats.xp); }
+    r.eggs = [grantEgg(u.stats, { minutes }, luck, Date.now()), ...syncEggs(u.stats, Date.now())].filter(Boolean);
+    if (strict.includes(uid)) await reviveAll(u);
     store.putUser(u);
     const m = room.members.get(uid);
     if (m) { m.level = r.toLevel; m.badges = u.stats.badges; m.owned = owned(u.stats); }
@@ -640,7 +706,7 @@ if (SELF_URL) setInterval(() => {
   const busy = [...rooms.values()].some(r => (r.phase === 'focus' || r.phase === 'break') && [...r.members.values()].some(m => m.online || m.inRoundSince));
   if (busy || !napTime()) fetch(SELF_URL.replace(/\/$/, '') + '/healthz').catch(() => {});
 }, 10 * 60000).unref();
-setInterval(() => { for (const [id, r] of rooms) if (r.members.size === 0 && !r.official) { store.putRoom(r.save()); rooms.delete(id); } }, 5 * 60000);
+setInterval(() => { for (const [id, r] of rooms) if (r.members.size === 0 && !r.gone.size && !r.official) { store.putRoom(r.save()); rooms.delete(id); } }, 5 * 60000);
 
 // who is online, and where, so friends can find each other
 const userSockets = new Map(); // userId -> Set(socket)
@@ -653,7 +719,7 @@ async function friendList(u) {
     const rid = shows ? where.get(id) : '', r = rid && rooms.get(rid);
     const days = f.stats?.days || {}, wk = Date.now() - 7 * 86400000;
     const week = Object.entries(days).filter(([k]) => new Date(k + 'T12:00:00Z').getTime() > wk).reduce((a, [, v]) => a + v, 0);
-    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), seen: shows ? (userSockets.has(id) ? Date.now() : f.lastSeen || 0) : 0, pinged: (u.pinged || {})[id] || 0, roomId: rid || '', roomName: r?.name || '', avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
+    list.push({ id, name: f.name, color: f.avatar?.color || '#f2a65a', level: levelFromXp(f.stats?.xp || 0), week: Math.round(week), streak: f.stats?.days ? streak({ days }, new Date().toISOString().slice(0, 10)) : 0, online: shows && userSockets.has(id), seen: shows ? (userSockets.has(id) ? Date.now() : f.lastSeen || 0) : 0, pinged: (u.pinged || {})[id] || 0, roomId: rid || '', roomName: r?.name || '', focusing: !!(r && r.phase === 'focus' && !r.pausedLeft && r.members.get(id)?.inRoundSince), endsAt: r?.phase === 'focus' && !r.pausedLeft ? r.endsAt : 0, avatar: f.avatar, pic: cleanPic(f.pic), picture: photo(f), about: f.about || '' });
   }
   const reqs = [];
   for (const id of u.friendReqs || []) { const f = await store.getUser(id); if (f && !f.deleted) reqs.push({ id, name: f.name }); }
@@ -686,7 +752,7 @@ io.on('connection', socket => {
   ipSockets.set(ip, (ipSockets.get(ip) || 0) + 1);
   socket.on('disconnect', () => { const n = (ipSockets.get(ip) || 1) - 1; n > 0 ? ipSockets.set(ip, n) : ipSockets.delete(ip); });
   const user = socket.data.user;
-  user.stats = { ...emptyStats(), ...user.stats };
+  fillStats(user);
   socket.data.userId = user.id;
   if ((userSockets.get(user.id)?.size || 0) >= 6) { socket.emit('fatal', 'You have Bloomodoro open in too many places. Close a tab and try again.'); socket.disconnect(true); return; }
   if (!userSockets.has(user.id)) userSockets.set(user.id, new Set());
@@ -696,6 +762,9 @@ io.on('connection', socket => {
   const limited = () => { const now = Date.now(); bucket = Math.min(20, bucket + (now - last) / 300); last = now; if (bucket < 1) return true; bucket -= 1; return false; };
   // Never let one bad message take the server down.
   const on = (ev, fn) => socket.on(ev, async (...args) => { try { await fn(...args); } catch (e) { console.error(ev, e); } });
+
+  // Leaving a world, unless it's still open somewhere else, like another tab.
+  const quitRoom = () => { const old = room; room = null; socket.leave(old.id); if (!socketsOf(old.id, user.id).length) old.leave(user.id); };
 
   socket.on('tsync', (t0, ack) => typeof ack === 'function' && ack(Date.now()));
 
@@ -727,7 +796,7 @@ io.on('connection', socket => {
     }
     const why = r.canJoin(user.id);
     if (why) return ack({ error: why });
-    if (room && room !== r) { socket.leave(room.id); room.drop(user.id); }
+    if (room && room !== r) quitRoom();
     room = r;
     socket.join(r.id);
     if (opts.name) { const nm = moderate(String(opts.name).slice(0, 24), { where: 'name' }); if (nm.ok) user.name = nm.text; }
@@ -738,7 +807,8 @@ io.on('connection', socket => {
     user.roomAt = Object.fromEntries(Object.entries({ ...(user.roomAt || {}), [r.id]: Date.now() }).filter(([k]) => (user.rooms || []).includes(k) || k === r.id));
     const day = localTime(+opts.tz || 0).toISOString().slice(0, 10);
     const newbie = lv < 2 && Date.now() - (user.created || 0) < 24 * 3600000;
-    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, owned: owned(user.stats), newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '' });
+    const m = r.join({ id: user.id, name: user.name, avatar: user.avatar, todayMin: user.stats.days[day] || 0, level: lv, badges: user.stats.badges, owned: owned(user.stats), newbie, blocked: user.blocked, pic: cleanPic(user.pic), picture: photo(user), about: user.about || '', strict: typeof opts.strict === 'boolean' ? opts.strict : undefined, stayed: opts.stayed === true, locked: opts.locked === true });
+    if (m && typeof opts.tag === 'string') r.act(user.id, { type: 'tag', tag: opts.tag });
     if (!m) { socket.leave(r.id); room = null; return ack({ error: 'You can’t join this world.' }); }
     socket.data.kickedFrom = null;
     m.tz = +opts.tz || 0;
@@ -779,13 +849,13 @@ io.on('connection', socket => {
     if (['highfive', 'cheerAll', 'cheerPost'].includes(msg.type) || (msg.type === 'react' && msg.emoji === '💛')) {
       bumpDaily(user.stats, day, 'social');
       const from = level(user), q = claimQuests(user.stats, user.id, day);
-      store.putUser(user);
+      store.putUser(fillStats(user));
       if (q.fresh.length) { socket.emit('stats', user.stats); socket.emit('progress', { fromLevel: from, toLevel: level(user), newBadges: [], unlocks: [], quests: q }); }
     }
     // strict mode: a gentle alert when you've left the app mid-round
-    if (msg.type === 'away' && msg.away && m?.strict && room.phase === 'focus') {
+    if (msg.type === 'away' && msg.away && m?.vow && !m.broke && room.phase === 'focus') {
       const r = room;
-      setTimeout(() => { if (m.hidden && r.phase === 'focus' && m.strict) pushTo(user.id, { title: 'Your bloom is waiting 🌱', body: 'Come back in the next few seconds to keep this round.', url: '/?room=' + r.id }).catch(() => {}); }, 15000);
+      setTimeout(() => { if (m.hidden && r.phase === 'focus' && !r.pausedLeft && m.vow && !m.broke && !m.phoneLocked) pushTo(user.id, { title: 'Your bloom is waiting 🌱', body: 'Come back in the next few seconds to keep this round.', url: '/?room=' + r.id }).catch(() => {}); }, 15000);
     }
   });
 
@@ -888,12 +958,12 @@ io.on('connection', socket => {
     user.stats.tutorial = true;
     const before = levelFromXp(user.stats.xp || 0);
     user.stats.xp = (user.stats.xp || 0) + 15;
-    store.putUser(user);
+    store.putUser(fillStats(user));
     socket.emit('stats', user.stats);
     socket.emit('progress', { fromLevel: before, toLevel: levelFromXp(user.stats.xp), newBadges: [], unlocks: [], bonus: 15 });
   });
 
-  on('leave', () => { if (room) { socket.leave(room.id); room.leave(user.id); room = null; where.delete(user.id); tellFriends(user).catch(() => {}); } });
+  on('leave', () => { if (room) { quitRoom(); where.delete(user.id); tellFriends(user).catch(() => {}); } });
   on('disconnect', () => {
     userSockets.get(user.id)?.delete(socket);
     if (user.deleted) { if (!userSockets.get(user.id)?.size) userSockets.delete(user.id); where.delete(user.id); return; }

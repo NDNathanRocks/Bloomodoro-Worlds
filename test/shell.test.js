@@ -52,3 +52,19 @@ test('the app starts light, and dark is only used when someone picks it or match
   assert.equal(run('auto', true), true);
   assert.equal(run('auto', false), false);
 });
+
+test('links for worlds and friends are understood, and nothing else is', async () => {
+  const { readLink } = await import('../public/js/shell.js');
+  const at = 'https://bloomodoro-worlds.onrender.com';
+  assert.deepEqual(readLink(at + '/?room=AbC123'), { room: 'abc123', friend: '' });
+  assert.deepEqual(readLink(at + '/r/studyhall'), { room: 'studyhall', friend: '' });
+  assert.deepEqual(readLink(at + '/?friend=x%2B1'), { room: '', friend: 'x+1' });
+  for (const bad of ['', 'nonsense', at + '/?room=<script>', at + '/privacy.html', null]) assert.deepEqual(readLink(bad), { room: '', friend: '' });
+});
+
+test('friends who are focusing come first, with the time they have left', async () => {
+  const { focusingNow } = await import('../public/js/shell.js');
+  const f = (id, o) => ({ id, name: id, online: true, roomId: 'w' + id, roomName: 'W', focusing: false, endsAt: 0, ...o });
+  const list = focusingNow([f('idle'), f('a', { focusing: true, endsAt: 600000 }), f('off', { online: false, focusing: true }), f('b', { focusing: true, endsAt: 1200000 }), f('home', { roomId: '' })], 0);
+  assert.deepEqual(list.map(x => [x.id, x.text]), [['b', '20 min left in W'], ['a', '10 min left in W'], ['idle', 'In W']]);
+});

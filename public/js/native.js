@@ -22,12 +22,24 @@ export function remindersFor(state, left) {
   const rest = (state.round % s.roundsBeforeLong === 0 ? s.longMin : s.shortMin) * 60000;
   return [{ id: 'focus', title: 'Round done 🌸', body: `You grew ${name}. Time for a ${Math.round(rest / 60000)} minute break.`, in: left / 1000 }, over(left + rest)];
 }
+// "Your egg is ready", kept apart from the round's reminders.
+export class EggReminder {
+  constructor(call = data => native('remind', data)) { this.call = call; this.key = ''; }
+  update(egg, ready, now, on = true) {
+    const left = (ready - now) / 1000, due = on && egg && left > 1 && isFinite(left), key = due ? egg.id : '';
+    if (key === this.key) return;
+    this.key = key;
+    this.call({ owns: ['egg'], alerts: due ? [{ id: 'egg', title: 'Your egg is hatching 🥚', body: 'Someone new is waiting to meet you.', in: left }] : [] })?.catch?.(() => {});
+  }
+}
+// Whether the app was left because the phone was locked. The iPhone app knows; elsewhere the answer is no.
+export async function wasLocked() { try { return !!(await native('awayInfo')).locked; } catch { return false; } }
 export class Reminders {
   constructor(call = data => native('remind', data)) { this.call = call; this.key = ''; }
   update(state, left, on = true) {
     const list = on ? remindersFor(state, left) : [];
     const key = list.length ? [state.id, state.phase, state.endsAt, state.name].join('|') : '';
     if (key === this.key) return;
-    this.key = key; this.call({ alerts: list })?.catch?.(() => {});
+    this.key = key; this.call({ owns: ['focus', 'break'], alerts: list })?.catch?.(() => {});
   }
 }

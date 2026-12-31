@@ -38,7 +38,7 @@ class BloomViewController: CAPBridgeViewController {
           await wait(Object.assign(() => document.querySelector('#loading.gone'), { what: 'end of loading' }));
           (await wait(shown('guestName'))).value = 'Sam';
           document.getElementById('guestForm').requestSubmit();
-          (await wait(shown('goBtn'))).click();
+          (await wait(shown('fullRound'))).click();
           await wait(Object.assign(() => document.getElementById('mainBtn').getAttribute('aria-label') === 'Pause', { what: 'a running round' }));
           document.getElementById('dlg').close();
           return 'round started';
