@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readKey } from '../scripts/app-store.mjs';
+import { appleAccess } from '../signin.js';
 
 const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -14,4 +15,11 @@ test('the Apple key is read however it was pasted', () => {
 
 test('a bad Apple key is described without showing it', () => {
   assert.throws(() => readKey('SECRETTEXT123'), e => /too short/.test(e.message) && !e.message.includes('SECRETTEXT123'));
+});
+
+test('the server reads its Apple key the same forgiving way', () => {
+  const ids = { keyId: 'K', teamId: 'T', clientId: 'app' };
+  assert.ok(appleAccess({ ...ids, privateKey: pem.replace(/\n/g, ' ') }));
+  assert.equal(appleAccess({ ...ids, privateKey: '' }), null);
+  assert.throws(() => appleAccess({ ...ids, privateKey: 'nope' }), /APPLE_SIGNIN_KEY is not/);
 });

@@ -1,5 +1,5 @@
 name: App ID
-# Makes sure the app's bundle ID is registered with Apple. Safe to run again.
+# Makes sure the app's bundle ID is registered with Apple, and that its owner can test builds. Safe to run again.
 on:
   push:
     branches: [ios-foundation]
@@ -22,4 +22,4 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds
+        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds && node scripts/app-store.mjs testers

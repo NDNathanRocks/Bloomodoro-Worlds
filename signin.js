@@ -1,5 +1,6 @@
 // Checks "Sign in with Apple" and hands back Apple's access when an account is deleted.
 import crypto from 'node:crypto';
+import { readKey } from './scripts/app-store.mjs';
 
 const APPLE = 'https://appleid.apple.com';
 const part = s => JSON.parse(Buffer.from(s, 'base64url').toString());
@@ -35,7 +36,7 @@ export async function verifyApple(token, { nonce, audience, getKeys = fetchKeys,
 // from the person's Apple Account. Apple asks for this.
 export function appleAccess({ keyId, teamId, privateKey, clientId }) {
   if (!keyId || !teamId || !privateKey) return null;
-  const key = crypto.createPrivateKey(privateKey.replace(/\\n/g, '\n'));
+  const key = readKey(privateKey, 'APPLE_SIGNIN_KEY');
   const secret = () => {
     const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url'), now = Math.floor(Date.now() / 1000);
     const body = `${enc({ alg: 'ES256', kid: keyId })}.${enc({ iss: teamId, iat: now, exp: now + 300, aud: APPLE, sub: clientId })}`;
@@ -43,6 +44,8 @@ export function appleAccess({ keyId, teamId, privateKey, clientId }) {
   };
   const send = (path, form) => fetch(APPLE + path, { method: 'POST', body: new URLSearchParams({ client_id: clientId, client_secret: secret(), ...form }), signal: AbortSignal.timeout(10000) });
   return {
+    // Tries a made-up code. Apple only gets as far as refusing the code when the key itself is fine.
+    async check() { return (await (await send('/auth/token', { grant_type: 'authorization_code', code: 'check' })).json()).error === 'invalid_grant'; },
     async keep(code) { const r = await send('/auth/token', { grant_type: 'authorization_code', code }); return r.ok ? (await r.json()).refresh_token || '' : ''; },
     async remove(token) { const r = await send('/auth/revoke', { token, token_type_hint: 'refresh_token' }); if (!r.ok) throw new Error('Apple answered ' + r.status); },
   };
