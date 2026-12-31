@@ -118,7 +118,7 @@ b, strong { font-weight: 650; }
 .ldPetal:nth-of-type(5) { left: 12%; animation-delay: -1s; } .ldPetal:nth-of-type(6) { left: 30%; animation-delay: -6s; animation-duration: 11s; } .ldPetal:nth-of-type(7) { left: 47%; animation-delay: -3s; background: #ffd0dc; } .ldPetal:nth-of-type(8) { left: 63%; animation-delay: -8s; animation-duration: 12s; } .ldPetal:nth-of-type(9) { left: 78%; animation-delay: -4.500s; background: #ffd0dc; } .ldPetal:nth-of-type(10) { left: 91%; animation-delay: -7s; animation-duration: 10s; }
 .ldHills { position: absolute; left: 0; bottom: 0; width: 100%; height: 48%; }
 .ldHills .h1 { fill: var(--hill-1); } .ldHills .h2 { fill: var(--hill-2); }
-.ldScene { position: absolute; left: 50%; bottom: 31%; width: min(76vw, 40vh, 340px); translate: -47% 0; overflow: visible; }
+.ldScene { position: absolute; left: 50%; bottom: 31%; width: min(86vw, 44vh, 380px); translate: -47% 0; overflow: visible; }
 .ldScene .soil { fill: #a9784d; }
 .ldFlower { transform-origin: 112px 180px; animation: ldSway 3.600s ease-in-out infinite alternate; }
 .ldFlower .stem { fill: none; stroke: #3b9566; stroke-width: 7; stroke-linecap: round; stroke-dasharray: 1; animation: ldStem .8s var(--ease) both; }
@@ -129,7 +129,7 @@ b, strong { font-weight: 650; }
 .ldScene .smile { fill: none; stroke: #4a2f3f; stroke-width: 2; stroke-linecap: round; } .ldScene .cheek { fill: #ff9fb4; opacity: .8; }
 .ldChick { animation: ldPop .6s var(--spring) .9s both; transform-origin: 178px 186px; } .ldChick .hop { animation: ldHop 1.700s ease-in-out 1.500s infinite; transform-origin: 178px 186px; }
 .ldChick .body, .ldChick .tuft { fill: #ffd65c; } .ldChick .wing { fill: #f7bf3a; } .ldChick .beak { fill: #ff9448; } .ldChick .feet { stroke: #ff9448; stroke-width: 3; stroke-linecap: round; } .ldChick .shade { fill: rgb(40 80 50 / .18); } .ldChick .eyes { animation-delay: 1.300s; }
-.ldText { position: absolute; left: 24px; right: 24px; bottom: calc(6% + var(--safe-b)); min-height: 21%; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; color: #24523a; }
+.ldText { position: absolute; z-index: 2; left: 24px; right: 24px; bottom: calc(6% + var(--safe-b)); min-height: 21%; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; color: #24523a; }
 :root[data-look=dark] .ldText { color: #d9f2e2; }
 .ldText b { font: 600 30px/1.15 var(--serif); }
 .ldText p { margin: 0; max-width: 32ch; } #loadLine { transition: opacity .2s, transform .2s; } #loadLine.swap { opacity: 0; transform: translateY(5px); }
@@ -153,7 +153,7 @@ b, strong { font-weight: 650; }
 .idBtn svg { width: 19px; height: 19px; flex: none; } .idBtn.apple { background: #000; color: #fff; } .idBtn.google { background: #fff; color: #1f1f1f; border: 1px solid #747775; }
 .idBtn:active { transform: scale(.98); } .idBtn:disabled { opacity: .6; }
 :root[data-look=dark] .idBtn.apple { background: #fff; color: #000; }
-.offNote { display: flex; align-items: center; gap: 10px; padding: 11px 15px; border-radius: 18px; background: var(--butter); color: var(--honey-ink); font-size: 14.500px; line-height: 1.35; } .offNote[hidden] { display: none; }
+.offNote { display: flex; align-items: center; gap: 10px; padding: 11px 15px; margin-bottom: 12px; border-radius: 18px; background: var(--butter); color: var(--honey-ink); font-size: 14.500px; line-height: 1.35; } .offNote[hidden] { display: none; }
 
 /* ------------------------------------------------------------ primitives */
 .card { background: var(--glass); backdrop-filter: blur(20px) saturate(1.2); -webkit-backdrop-filter: blur(20px) saturate(1.2); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: var(--shadow); }
@@ -874,3 +874,4 @@ body.flat[data-world=drive] #stage { background: linear-gradient(180deg, #ffb38a
 @media (max-width: 440px) { .avTabs button { font-size: 11.5px; padding: 7px 2px; flex-direction: column; gap: 0; } }
 .tile.loot.locked .lootIc.hid { background: color-mix(in srgb, var(--rc) 16%, var(--paper-2)); color: color-mix(in srgb, var(--rc) 60%, var(--ink-2)); }
 .tile.loot.locked .tRar { opacity: .85; }
+.menuList a.btn { text-decoration: none; }

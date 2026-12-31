@@ -80,6 +80,7 @@ export class OfflineConnection {
     const saved = this.rooms().find(r => r.id === roomId);
     if (!saved && !this.planting) throw new Error('That world needs a connection. You can focus in one of your own for now.');
     const u = this.user, r = new RoomCore({ id: roomId, name: this.planting?.name, theme: this.planting?.theme, saved, hostId: u.id });
+    if (this.planting?.quick) r.settings = { ...r.settings, focusMin: 1, shortMin: 1 };
     this.planting = null; this.room = r; r.hostId = u.id; r.isPublic = false;
     for (const id of [...r.members.keys()]) if (id !== u.id) r.members.delete(id);
     if (profile?.name) u.name = profile.name;

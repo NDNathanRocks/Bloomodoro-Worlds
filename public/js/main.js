@@ -562,7 +562,11 @@ const reminders = new Reminders();
 const remindersOn = () => store.get('fg.remind') !== 'off';
 async function askReminders() {
   if (!hasNative() || !remindersOn()) return false;
-  try { return (await native('askReminders')).granted; } catch { return false; }
+  try {
+    const { granted } = await native('askReminders');
+    if (granted) reminders.key = ''; // set again, now that it's allowed
+    return granted;
+  } catch { return false; }
 }
 // Apple shows its rating card a few times a year at most. Ask after a good moment, once people know the app.
 function askForReview() {
@@ -1263,6 +1267,7 @@ function openSettings(tab = 'profile') {
     } catch (e) { toast(e.message); }
   };
   const wire = b => {
+    const at = b.querySelector('.stTabs [aria-selected=true]'), bar = at?.parentElement; if (bar) bar.scrollLeft = at.offsetLeft - bar.offsetLeft - (bar.clientWidth - at.offsetWidth) / 2;
     b.querySelectorAll('[data-tab]').forEach(x => x.onclick = () => { capture(b); tab = x.dataset.tab; $('dlgBody').innerHTML = html(); wire($('dlgBody')); });
     b.querySelectorAll('[data-kind]').forEach(x => x.onclick = () => { capture(b); pic = { kind: x.dataset.kind }; rerender(); });
     b.querySelectorAll('[data-emoji]').forEach(x => x.onclick = () => { capture(b); pic = { kind: 'emoji', emoji: x.dataset.emoji, bg: pic.bg || PIC_BG[0] }; rerender(); });
