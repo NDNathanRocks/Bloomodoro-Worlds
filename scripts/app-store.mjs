@@ -4,7 +4,7 @@
 //   node scripts/app-store.mjs register   makes sure the bundle IDs exist, with Sign in with Apple on
 //   node scripts/app-store.mjs key FILE   writes the key file for Xcode
 //   node scripts/app-store.mjs builds     lists the newest TestFlight builds
-//   node scripts/app-store.mjs testers    lets the account owner test every build in TestFlight
+//   node scripts/app-store.mjs testers    lets everyone on the team test every build in TestFlight
 //   node scripts/app-store.mjs link       makes the public TestFlight link and asks Apple to review the newest build
 import crypto from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -100,21 +100,21 @@ async function testers() {
     console.log('Internal testing group: made now');
   } else console.log('Internal testing group: already there');
   console.log(`The group gets every build: ${group.attributes.hasAccessToAllBuilds ? 'yes' : 'NO'}`);
-  const owner = (await apple('users?limit=200')).data.find(u => u.attributes.roles?.includes('ACCOUNT_HOLDER'));
-  if (!owner) throw new Error('Apple did not say who the account owner is.');
-  const { username: email, firstName, lastName } = owner.attributes;
+  // Everyone who joined the team in App Store Connect may test, the owner included.
   const list = async () => (await apple(`betaGroups/${group.id}/betaTesters?limit=200`)).data;
-  const me = async () => (await list()).find(t => t.attributes.email?.toLowerCase() === email.toLowerCase());
-  if (!await me()) {
-    await apple('betaTesters', { data: { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } } });
-    console.log('Account owner: added now');
+  const users = (await apple('users?limit=200')).data, low = x => (x || '').toLowerCase();
+  for (const { attributes: { username: email, firstName, lastName, roles = [] } } of users) {
+    if ((await list()).some(t => low(t.attributes.email) === low(email))) continue;
+    const who = roles.includes('ACCOUNT_HOLDER') ? 'Account owner' : `Team member (${roles.join(', ')})`;
+    try {
+      await apple('betaTesters', { data: { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } } });
+      console.log(`${who}: added now`);
+    } catch (e) { console.log(`${who}: not added. ${e.message}`); }
   }
-  const t = await me();
-  console.log(`Account owner is a tester: ${t ? 'yes' : 'NO'}${t?.attributes.state ? `, ${t.attributes.state}` : ''}`);
   // Only counts, so nobody is named in the public log.
   const states = (await list()).map(x => x.attributes.state || 'unknown').sort().join(', ');
   const waiting = (await apple('userInvitations?limit=200')).data;
-  console.log(`Team: ${(await apple('users?limit=200')).data.length} joined, ${waiting.length} invited but not joined${waiting.length ? ` (${waiting.filter(w => new Date(w.attributes.expirationDate) < new Date()).length} expired)` : ''}`);
+  console.log(`Team: ${users.length} joined, ${waiting.length} invited but not joined${waiting.length ? ` (${waiting.filter(w => new Date(w.attributes.expirationDate) < new Date()).length} expired)` : ''}`);
   console.log(`Testers in the group: ${states}`);
   const { data } = await apple(`builds?filter[app]=${app.id}&sort=-uploadedDate&limit=2`);
   for (const b of data) console.log(`Build ${b.attributes.version} for the team: ${(await apple(`builds/${b.id}/buildBetaDetail`)).data?.attributes.internalBuildState}`);
