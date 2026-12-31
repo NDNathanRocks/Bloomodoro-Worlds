@@ -75,7 +75,8 @@ const googleIds = [GOOGLE_CLIENT_ID, GOOGLE_IOS_CLIENT_ID].filter(Boolean);
 const google = googleIds.length ? new OAuth2Client() : null;
 let apple = null;
 try { apple = appleAccess({ keyId: process.env.APPLE_SIGNIN_KEY_ID, teamId: process.env.APPLE_TEAM_ID, privateKey: process.env.APPLE_SIGNIN_KEY, clientId: APPLE_APP }); }
-catch { console.error('APPLE_SIGNIN_KEY could not be read, so deleting an account will not tell Apple.'); }
+catch (e) { console.error(e.message, 'Until then, deleting an account will not tell Apple.'); }
+apple?.check().then(ok => console.log(ok ? 'Sign in with Apple key: works' : 'Apple does not accept the Sign in with Apple key. Check APPLE_SIGNIN_KEY_ID, APPLE_TEAM_ID and that the key is for this app.')).catch(() => {});
 const accountKind = id => id.startsWith('g_') ? 'google' : id.startsWith('a_') ? 'apple' : 'guest';
 
 // A first name from Google or Apple, if it passes the same rules as any other name.

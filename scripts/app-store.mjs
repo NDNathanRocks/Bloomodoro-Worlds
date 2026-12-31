@@ -4,6 +4,7 @@
 //   node scripts/app-store.mjs register   makes sure the bundle IDs exist, with Sign in with Apple on
 //   node scripts/app-store.mjs key FILE   writes the key file for Xcode
 //   node scripts/app-store.mjs builds     lists the newest TestFlight builds
+//   node scripts/app-store.mjs testers    lets the account owner test every build in TestFlight
 import crypto from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +16,7 @@ const need = name => { const v = (process.env[name] || '').trim(); if (!v) throw
 
 // Pasting a .p8 file often loses its line breaks or its first and last lines, so
 // rebuild it from the part that matters. Errors describe its shape, never its text.
-export function readKey(raw) {
+export function readKey(raw, name = 'ASC_PRIVATE_KEY') {
   const text = raw.replace(/\\[rn]/g, '\n');
   const core = text.replace(/-*\s*(BEGIN|END)[A-Z ]*KEY\s*-*/g, '').replace(/[\s"']/g, '');
   const tries = [core];
@@ -26,7 +27,7 @@ export function readKey(raw) {
     try { return crypto.createPrivateKey({ key: Buffer.from(t, 'base64'), format: 'der', type: 'pkcs8' }); } catch {}
   }
   const size = core.length < 150 ? 'too short' : core.length > 300 ? 'too long' : 'about the right length';
-  throw new Error(`ASC_PRIVATE_KEY is not a readable key (${/BEGIN/.test(raw) ? 'has' : 'no'} BEGIN line, ${/END/.test(raw) ? 'has' : 'no'} END line, ${size}, ${/^[A-Za-z0-9+/=]*$/.test(core) ? 'only' : 'not only'} key characters). Paste the whole .p8 file again.`);
+  throw new Error(`${name} is not a readable key (${/BEGIN/.test(raw) ? 'has' : 'no'} BEGIN line, ${/END/.test(raw) ? 'has' : 'no'} END line, ${size}, ${/^[A-Za-z0-9+/=]*$/.test(core) ? 'only' : 'not only'} key characters). Paste the whole .p8 file again.`);
 }
 
 function token() {
@@ -85,15 +86,41 @@ async function builds() {
   for (const b of data) console.log(`Build ${b.attributes.version}: ${b.attributes.processingState}, uploaded ${b.attributes.uploadedDate}`);
 }
 
+// TestFlight only shows a build to people who were added as testers. Names and email
+// addresses are never printed.
+async function testers() {
+  const app = await findApp();
+  if (!app) throw new Error('The app is not in App Store Connect yet.');
+  let group = (await apple(`apps/${app.id}/betaGroups?limit=200`)).data.find(g => g.attributes.isInternalGroup);
+  if (!group) {
+    group = (await apple('betaGroups', { data: { type: 'betaGroups', attributes: { name: 'Team', isInternalGroup: true, hasAccessToAllBuilds: true }, relationships: { app: { data: { type: 'apps', id: app.id } } } } })).data;
+    console.log('Internal testing group: made now');
+  } else console.log('Internal testing group: already there');
+  console.log(`The group gets every build: ${group.attributes.hasAccessToAllBuilds ? 'yes' : 'NO'}`);
+  const owner = (await apple('users?limit=200')).data.find(u => u.attributes.roles?.includes('ACCOUNT_HOLDER'));
+  if (!owner) throw new Error('Apple did not say who the account owner is.');
+  const { username: email, firstName, lastName } = owner.attributes;
+  const list = async () => (await apple(`betaGroups/${group.id}/betaTesters?limit=200`)).data;
+  const me = async () => (await list()).find(t => t.attributes.email?.toLowerCase() === email.toLowerCase());
+  if (!await me()) {
+    await apple('betaTesters', { data: { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } } });
+    console.log('Account owner: added now');
+  }
+  const t = await me();
+  console.log(`Account owner is a tester: ${t ? 'yes' : 'NO'}${t?.attributes.state ? `, ${t.attributes.state}` : ''}`);
+  const { data } = await apple(`builds?filter[app]=${app.id}&sort=-uploadedDate&limit=2`);
+  for (const b of data) console.log(`Build ${b.attributes.version} for the team: ${(await apple(`builds/${b.id}/buildBetaDetail`)).data?.attributes.internalBuildState}`);
+}
+
 // Writes the key in the layout Xcode expects, readable only by this user.
 async function key() {
   if (!process.argv[3]) throw new Error('Say where to write the key.');
   writeFileSync(process.argv[3], readKey(need('ASC_PRIVATE_KEY')).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
 
-const jobs = { register, builds, key };
+const jobs = { register, builds, testers, key };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = jobs[process.argv[2]];
-  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|key'); process.exit(1); }
+  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|testers|key'); process.exit(1); }
   job().catch(e => { console.error(e.message); process.exit(1); });
 }
