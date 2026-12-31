@@ -140,6 +140,10 @@ async function link() {
   await write('betaAppLocalizations', 'app', app.id, { description: ABOUT, feedbackEmail: email, privacyPolicyUrl: 'https://bloomodoro-worlds.onrender.com/privacy.html' });
   await write('betaBuildLocalizations', 'build', build.id, { whatsNew: TRY });
   const review = (await apple(`apps/${app.id}/betaAppReviewDetail`)).data;
+  // Which boxes are filled in on the Test Information page, never what is in them.
+  const filled = o => Object.entries(o).map(([k, v]) => `${k} ${v === null || v === '' ? 'EMPTY' : 'ok'}`).join(', ');
+  for (const x of (await apple(`apps/${app.id}/betaAppLocalizations?limit=50`)).data) console.log(`Test Information, ${x.attributes.locale}${x.attributes.locale === lang ? ' (main language)' : ''}: ${filled(x.attributes)}`);
+  console.log(`Review contact: ${filled(review.attributes)}`);
   // Apple takes the notes only together with someone to contact, and only the owner can say who.
   const empty = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].filter(k => !review.attributes[k]);
   if (!empty.length && !review.attributes.notes) await apple(`betaAppReviewDetails/${review.id}`, { data: { type: 'betaAppReviewDetails', id: review.id, attributes: { demoAccountRequired: false, notes: 'No account is needed: type any name and press Continue. People can report and block each other from a character or a post, and delete their account under You, Account.' } } }, 'PATCH');
