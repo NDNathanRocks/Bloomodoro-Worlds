@@ -65,5 +65,8 @@ Free.
 ## Copyright
 The year and your name or company name. Only you can fill this in.
 
+## Preview video
+`preview/6.9-preview.mp4`, 25 seconds, filmed from the real app with made-up people. No sound.
+
 ## Screenshots
 In `screenshots`, in order 1 to 6. The ones starting with `6.9` (1320 x 2868) go under "iPhone with Dynamic Island (large display)", and `6.3` (1206 x 2622) under "medium display". They are taken from the real app with made-up people.

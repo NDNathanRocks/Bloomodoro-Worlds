@@ -2,7 +2,7 @@
 // tools and the break-time arcade. These tests drive it with a fake clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RoomCore, STRICT_GRACE, MAX_MEMBERS, streak, emptyStats, addFocus, creditRound } from '../public/js/room.js';
+import { RoomCore, STRICT_GRACE, MAX_MEMBERS, streak, cut, emptyStats, addFocus, creditRound } from '../public/js/room.js';
 
 function setup(opts = {}) {
   let t = 1_700_000_000_000;
@@ -280,4 +280,19 @@ test('a locked phone still counts in gentle focus, but not in strict, and late j
   const done = fx.find(f => f.type === 'focusDone');
   assert.deepEqual(done.members.sort(), ['host', 'locked']);
   assert.ok(fx.some(f => f.kind === 'wilted' && f.to === 'strictone'));
+});
+
+test('a streak forgives one day off a week, but not two in a row', () => {
+  const days = (...list) => ({ days: Object.fromEntries(list.map(d => ['2026-12-' + String(d).padStart(2, '0'), 25])) });
+  assert.equal(streak(days(20, 21, 23, 24), '2026-12-24'), 4, 'the 22nd was a day off');
+  assert.equal(streak(days(20, 21, 24, 25), '2026-12-25'), 2, 'two in a row end it');
+  assert.equal(streak(days(18, 20, 21, 23, 24), '2026-12-24'), 4, 'only one in a week');
+  assert.equal(streak(days(10, 12, 13, 14, 15, 16, 17, 19, 20), '2026-12-20'), 9, 'a new one after six more days');
+  assert.equal(streak(days(24), '2026-12-26'), 1, 'yesterday off, today still open');
+  assert.equal(streak({ days: {} }, '2026-12-26'), 0);
+});
+
+test('a name is never cut through the middle of an emoji', () => {
+  assert.equal(cut('a'.repeat(23) + '🌸', 24), 'a'.repeat(23));
+  assert.equal(cut('Bo 🌸', 24), 'Bo 🌸'); assert.equal(cut(null, 5), '');
 });

@@ -32,7 +32,9 @@ export const LANDMARKS = [
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+// The first n characters, never ending in half an emoji.
+export const cut = (s, n) => String(s ?? '').slice(0, n).replace(/[\ud800-\udbff]$/, '');
+const clean = (s, n) => cut(String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim(), n);
 
 // Keeps only real options, and (when a level is given) only unlocked ones.
 export function cleanAvatar(a, level = null, badges = [], own = null) {
@@ -756,9 +758,13 @@ export function dayKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 export function streak(stats, today = dayKey()) {
-  let n = 0;
-  const d = new Date(today + 'T12:00:00');
-  if (!stats.days[today]) d.setDate(d.getDate() - 1); // today not started yet doesn't break it
-  while (stats.days[dayKey(d)]) { n++; d.setDate(d.getDate() - 1); }
-  return n;
+  let n = 0, since = 6; // days counted since the last day off
+  const d = new Date(today + 'T12:00:00'), back = () => d.setDate(d.getDate() - 1);
+  if (!stats.days[today]) back(); // today not started yet doesn't break it
+  for (;;) {
+    if (stats.days[dayKey(d)]) { n++; since++; back(); continue; }
+    if (since < 6) return n;
+    since = 0; back(); // one day off in a week is fine, two in a row are not
+    if (!stats.days[dayKey(d)]) return n;
+  }
 }

@@ -10,12 +10,16 @@ on:
         description: Make the public TestFlight link and send the newest build to Apple's review
         type: boolean
         default: false
+      page:
+        description: Fill in the App Store page as a draft, from mobile/store
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   register:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,4 +31,4 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds && node scripts/app-store.mjs testers ${{ inputs.link && '&& node scripts/app-store.mjs link' || '' }}
+        run: node scripts/app-store.mjs register && node scripts/app-store.mjs builds && node scripts/app-store.mjs testers ${{ inputs.link && '&& node scripts/app-store.mjs link' || '' }} ${{ inputs.page && '&& node scripts/app-store.mjs page' || '' }}
