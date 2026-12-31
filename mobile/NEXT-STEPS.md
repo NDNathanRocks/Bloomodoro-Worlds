@@ -4,10 +4,8 @@ Never paste a password or key into a chat or into this public repo. Settings nam
 
 Done: Apple Developer Program, the app in App Store Connect, both app IDs, signing, and uploads to TestFlight.
 
-## 1. Put the new version of the server live
-The iPhone app can't reach the live server until `main` is deployed. Until then it works offline only. In Render, open the service and choose **Manual Deploy, Deploy latest commit**. This also updates the public website.
-
-`main` was merged with `[skip render]`, so nothing was deployed by itself. The next ordinary push to `main` will deploy.
+## 1. The server
+The new version is live since 31 December 2026, so the iPhone app works online. Every push to `main` puts a new version live by itself, unless its message contains `[skip render]`.
 
 ## 2. Settings to add in Render
 - `SUPPORT_EMAIL`: a new Gmail just for the app. It is public on the policy pages and in the app. Apple requires a contact.
@@ -28,7 +26,11 @@ Signing in works without this. It lets the server tell Apple when someone delete
 3. Download the `.p8` file (only possible once). Put its whole text in `APPLE_SIGNIN_KEY`, its Key ID in `APPLE_SIGNIN_KEY_ID`, and your team ID in `APPLE_TEAM_ID`.
 
 ## 5. Keep the server awake
-Render's free server sleeps after 15 quiet minutes. The app now shows a garden while it wakes, and people can start offline. For App Review, move to a paid instance for that time, or make a free https://cron-job.org job that opens `https://bloomodoro-worlds.onrender.com/api/worlds` every 10 minutes. That also keeps the free Supabase database from pausing.
+Done: the server keeps itself awake, and a free GitHub job wakes it when needed. It naps from 9:00 to 14:00 UTC, because Render gives all your free services together 750 hours a month and suspends every one of them when that runs out. Awake it uses about 590, which leaves about 160 for your other apps. Check **Billing** in Render now and then.
+
+During App Review a paid instance is safer, because a reviewer could open the app during the nap. Change the plan in Render under **Settings, Instance Type**.
+
+GitHub stops the job after 60 days without a commit. To start it again: **Actions, Keep the server awake, Enable workflow**.
 
 ## 6. Send a new build to TestFlight
 On GitHub: **Actions, iPhone app, Run workflow**. The build number goes up by itself. In App Store Connect, open **TestFlight** and add yourself under **Internal Testing** to install it.
