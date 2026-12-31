@@ -111,6 +111,11 @@ async function testers() {
   }
   const t = await me();
   console.log(`Account owner is a tester: ${t ? 'yes' : 'NO'}${t?.attributes.state ? `, ${t.attributes.state}` : ''}`);
+  // Only counts, so nobody is named in the public log.
+  const states = (await list()).map(x => x.attributes.state || 'unknown').sort().join(', ');
+  const waiting = (await apple('userInvitations?limit=200')).data;
+  console.log(`Team: ${(await apple('users?limit=200')).data.length} joined, ${waiting.length} invited but not joined${waiting.length ? ` (${waiting.filter(w => new Date(w.attributes.expirationDate) < new Date()).length} expired)` : ''}`);
+  console.log(`Testers in the group: ${states}`);
   const { data } = await apple(`builds?filter[app]=${app.id}&sort=-uploadedDate&limit=2`);
   for (const b of data) console.log(`Build ${b.attributes.version} for the team: ${(await apple(`builds/${b.id}/buildBetaDetail`)).data?.attributes.internalBuildState}`);
 }
