@@ -1,7 +1,7 @@
 import { World, THEME_INFO, AvatarPreview, landmarkLabel } from './world.js';
 import { createConnection, askServer, store, IN_APP, SERVER, SITE } from './net.js';
 import { waiting } from './offline.js';
-import { buzz, native, hasNative, Reminders, EggReminder, wasLocked } from './native.js';
+import { buzz, native, hasNative, Reminders, EggReminder, StreakReminder, wasLocked } from './native.js';
 import { LiveRound, LIVE_STYLES } from './live.js';
 import { LENGTHS, breaksFor, flowerBed, hoursMin, spaceBeside, mainAction, readLink, focusingNow } from './shell.js';
 import { Sound, MOODS as SOUND_MOODS, LockScreen, recordMood } from './audio.js';
@@ -944,6 +944,9 @@ function onProgress(p) {
     renderQuests();
   }
   if (p.toLevel > p.fromLevel || p.unlocks.length || p.newBadges.length) {
+    // The very first round already brought an egg. One more card on top would be too much, so the
+    // new clothes wait until the next visit home.
+    if (myStats.sessions <= 1 && p.eggs) { if (p.toLevel > p.fromLevel) toast(`Level ${myLevel().level}! New things are waiting in your wardrobe.`, 'warm'); return; }
     sound.done();
     if (p.toLevel > p.fromLevel) confetti(180);
     const lv = myLevel(), up = p.toLevel > p.fromLevel;
@@ -1303,7 +1306,7 @@ function openSettings(tab = 'profile') {
     if (tab === 'sound') return `${toggle('stSound', sound.on, 'Sounds on')}
       ${toggle('stPocket', (store.get('fg.pocket') || (coarse ? 'on' : 'off')) === 'on', 'Keep playing when my screen is off')}
       ${toggle('stLock', store.get('fg.lock') !== 'off', 'Show the timer on my lock screen')}
-      ${hasNative() ? toggle('stRemind', remindersOn(), 'Tell me when a round or break ends') + toggle('stHaptics', store.get('fg.haptics') !== 'off', 'Gentle taps I can feel') : ''}
+      ${hasNative() ? toggle('stRemind', remindersOn(), 'Tell me when a round or break ends') + toggle('stStreak', streakNoteOn(), 'Evening note when my streak needs a round') + toggle('stHaptics', store.get('fg.haptics') !== 'off', 'Gentle taps I can feel') : ''}
       ${'Notification' in window ? toggle('stNotify', store.get('fg.notify') === 'on', 'Alert me when someone nudges me') : ''}
       <button type="button" class="btn" id="stMoods">Pick a sound mood</button>`;
     if (tab === 'privacy') return `<div class="field">Who can send you friend requests<div class="chips">${[['everyone', 'Anyone'], ['shared', 'People in my worlds'], ['nobody', 'Nobody']].map(([k, l]) => `<button type="button" class="chip" data-fr="${k}" aria-pressed="${k === priv.friendReq}">${l}</button>`).join('')}</div></div>
@@ -1346,6 +1349,7 @@ function openSettings(tab = 'profile') {
     b.querySelector('#stLock')?.addEventListener('change', e => store.set('fg.lock', e.target.checked ? 'on' : 'off'));
     b.querySelector('#stNotify')?.addEventListener('change', async e => { if (e.target.checked) { const p = await Notification.requestPermission().catch(() => 'denied'); store.set('fg.notify', p === 'granted' ? 'on' : 'off'); if (p !== 'granted') { e.target.checked = false; toast('Alerts are blocked in this browser’s settings.'); } } else store.set('fg.notify', 'off'); });
     b.querySelector('#stRemind')?.addEventListener('change', async e => { store.set('fg.remind', e.target.checked ? 'on' : 'off'); if (e.target.checked && !await askReminders()) { e.target.checked = false; store.set('fg.remind', 'off'); toast('Turn on notifications for Bloomodoro in the iPhone’s Settings first.'); } });
+    b.querySelector('#stStreak')?.addEventListener('change', async e => { store.set('fg.streakNote', e.target.checked ? 'on' : 'off'); if (e.target.checked && !remindersOn()) store.set('fg.remind', 'on'); if (e.target.checked && !await askReminders()) { e.target.checked = false; store.set('fg.streakNote', 'off'); toast('Turn on notifications for Bloomodoro in iPhone Settings first'); } renderNest(); });
     b.querySelector('#stHaptics')?.addEventListener('change', e => { store.set('fg.haptics', e.target.checked ? 'on' : 'off'); buzz('medium'); });
     b.querySelector('#stMoods')?.addEventListener('click', openSound);
     b.querySelectorAll('[data-fr]').forEach(x => x.onclick = () => { priv.friendReq = x.dataset.fr; rerender(); });
@@ -1520,12 +1524,14 @@ function showDrop(drop, then) {
 }
 
 // ---- eggs and the nest ----
-const eggAlert = new EggReminder();
+const eggAlert = new EggReminder(), streakNote = new StreakReminder();
+const streakNoteOn = () => remindersOn() && store.get('fg.streakNote') !== 'off';
 let toldEgg = '';
 function renderNest() {
   if (!conn?.user) return;
   const now = conn.serverNow(), e = warming(myStats), ready = e && now >= readyAt(e);
   if (hasNative()) eggAlert.update(e, e ? readyAt(e) : 0, now, remindersOn());
+  if (hasNative()) streakNote.update(myStats, streak(myStats), Date.now(), dayKey(), streakNoteOn());
   if (!$('lobby').hidden) { $('nestBox').innerHTML = nestCard(myStats, now); $('nestCard').onclick = () => ready ? hatch(e) : openNest(); }
   // Never in the middle of a round: the break is soon enough.
   else if (ready && toldEgg !== e.id && state?.phase !== 'focus' && !dlg.open && !document.getElementById('dropFx') && $('roundDone').hidden) { toldEgg = e.id; toast('Your egg is ready to hatch', 'warm', { label: 'Hatch', fn: () => hatch(e) }, 12000); }
@@ -2166,7 +2172,7 @@ function openJourney() {
     <div class="goalBox"><div class="row" style="justify-content:space-between"><b>Today</b><span>${Math.round(today)} of ${goal} min</span></div><div class="xpBar"><i style="width:${Math.min(100, (today / goal) * 100)}%"></i></div>
       <div class="chips" style="margin-top:8px">${[50, 100, 150, 200].map(g => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === goal}">${g} min goal</button>`).join('')}</div></div>
     <div class="statBig">
-      <div><b>${streak(s)}</b><span>day streak (best ${s.best || 0})</span></div>
+      <div><b>${streak(s)}</b><span>day streak (best ${s.best || 0}). One day off a week is fine.</span></div>
       <div><b>${dur(s.totalMin || 0)}</b><span>focused in total</span></div>
       <div><b>${s.sessions || 0}</b><span>rounds finished</span></div>
       <div><b>${s.plants || 0}</b><span>plants grown</span></div>

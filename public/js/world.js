@@ -1441,6 +1441,9 @@ export class World {
       if (!el._w || this._lf % 30 === 0) { el._w = el.querySelector('.name')?.offsetWidth || 80; el._h = (el.querySelector('.name')?.offsetHeight || 22) + 3; }
       tags.push({ el, a, s, d: this.camera.position.distanceToSquared(p) });
     }
+    // A long name near the side slides in, so it can be read. Someone out of view keeps their place out there.
+    const wide = this.canvas?.clientWidth || innerWidth;
+    for (const t of tags) { const half = t.el._w / 2 + 6; if (t.s.x > 0 && t.s.x < wide && wide > half * 2) t.s.x = Math.max(half, Math.min(wide - half, t.s.x)); }
     tags.sort((x, y) => x.d - y.d);
     const placed = [];
     for (const t of tags) {

@@ -297,3 +297,4 @@ body[data-coach] .walkHint { display: none; }
 @media (orientation: landscape) and (max-height: 500px) { .avEditor .preview { height: 84px; } .avTop { padding-top: 10px; } }
 #mixReset { min-height: 40px; }
 @media (max-width: 345px) { #room[data-mode=open] .clock { font-size: 33px; } }
+:root[data-look=dark] :is(.xpBar, .track, .timer .bar) { background: rgb(var(--ink-rgb) / .2); }

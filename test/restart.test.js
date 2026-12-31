@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { io } from 'socket.io-client';
 
-const PORT = 5000 + Math.floor(Math.random() * 800), BASE = `http://127.0.0.1:${PORT}`;
+const PORT = 5600 + Math.floor(Math.random() * 380), BASE = `http://127.0.0.1:${PORT}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const call = (s, ev, arg) => new Promise(r => s.emit(ev, arg, r));
 const wait = (s, ev, pred = () => true, ms = 8000) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('timeout ' + ev)), ms); const h = d => { if (pred(d)) { clearTimeout(t); s.off(ev, h); res(d); } }; s.on(ev, h); });

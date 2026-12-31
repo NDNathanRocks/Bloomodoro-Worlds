@@ -32,6 +32,22 @@ export class EggReminder {
     this.call({ owns: ['egg'], alerts: due ? [{ id: 'egg', title: 'Your egg is hatching 🥚', body: 'Someone new is waiting to meet you.', in: left }] : [] })?.catch?.(() => {});
   }
 }
+// One quiet evening note, only when there is a streak to keep and nothing was focused that day.
+// It is set again each time the app is open, so someone who stays away hears it once, not every day.
+export function streakAlert(stats, days, now, today) {
+  if (!(days >= 2)) return null;
+  const at = new Date(now); at.setHours(19, 0, 0, 0);
+  if (stats.days?.[today] || at - now < 60000) at.setDate(at.getDate() + 1);
+  return { id: 'streak', title: `Keep your ${days}-day streak 🔥`, body: 'One round today is all it takes.', in: Math.round((at - now) / 1000) };
+}
+export class StreakReminder {
+  constructor(call = data => native('remind', data)) { this.call = call; this.key = ''; }
+  update(stats, days, now, today, on = true) {
+    const a = on ? streakAlert(stats, days, now, today) : null, key = a ? a.title + Math.round((now + a.in * 1000) / 60000) : '';
+    if (key === this.key) return;
+    this.key = key; this.call({ owns: ['streak'], alerts: a ? [a] : [] })?.catch?.(() => {});
+  }
+}
 // Whether the app was left because the phone was locked. The iPhone app knows; elsewhere the answer is no.
 export async function wasLocked() { try { return !!(await native('awayInfo')).locked; } catch { return false; } }
 export class Reminders {

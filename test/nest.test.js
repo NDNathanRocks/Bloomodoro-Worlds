@@ -9,7 +9,7 @@ import path from 'node:path';
 import { io } from 'socket.io-client';
 import { xpForLevel } from '../public/js/progression.js';
 
-const PORT = 6000 + Math.floor(Math.random() * 800), BASE = `http://127.0.0.1:${PORT}`, H = 3600000;
+const PORT = 7000 + Math.floor(Math.random() * 800), BASE = `http://127.0.0.1:${PORT}`, H = 3600000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const dir = mkdtempSync(path.join(tmpdir(), 'bloom-nest-')), file = path.join(dir, 'store.json');
 let srv; const socks = [];

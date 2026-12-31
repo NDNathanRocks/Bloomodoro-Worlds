@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { io } from 'socket.io-client';
 import { verifyApple, sha256 } from '../signin.js';
 
-const PORT = 5000 + Math.floor(Math.random() * 800), BASE = `http://127.0.0.1:${PORT}`, ADMIN = 'a-long-test-admin-key';
+const PORT = 5100 + Math.floor(Math.random() * 450), BASE = `http://127.0.0.1:${PORT}`, ADMIN = 'a-long-test-admin-key';
 const dir = mkdtempSync(path.join(tmpdir(), 'bloom-safe-'));
 let srv, staying; // one address may only make a few new players an hour, so one is used twice
 before(async () => {
