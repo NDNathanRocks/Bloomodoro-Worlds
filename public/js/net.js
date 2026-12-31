@@ -3,6 +3,13 @@
 // so the app can be tried anywhere, even with no server.
 
 const TOKEN_KEY = 'fg.token';
+// On the website the server is wherever the page came from. The iPhone app carries
+// its pages inside it, so its build names the server to talk to.
+const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || '';
+export const IN_APP = !!meta('bloom-app');
+export const SERVER = meta('bloom-server');
+// The address to put in links for friends.
+export const SITE = SERVER || location.origin;
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -20,7 +27,7 @@ export async function createConnection() {
   const forceDemo = new URLSearchParams(location.search).has('demo');
   if (!forceDemo) {
     try {
-      const res = await fetch('/api/config', { cache: 'no-store' });
+      const res = await fetch(SERVER + '/api/config', { cache: 'no-store' });
       if (res.ok) {
         const config = await res.json();
         if (config.live) return new LiveConnection(config);
@@ -49,7 +56,7 @@ class LiveConnection extends Emitter {
   async api(path, body) {
     let res;
     try {
-      res = await fetch(path, {
+      res = await fetch(SERVER + path, {
         method: body ? 'POST' : 'GET',
         headers: { 'content-type': 'application/json', ...(this.token ? { authorization: 'Bearer ' + this.token } : {}) },
         body: body ? JSON.stringify(body) : undefined,
@@ -98,7 +105,7 @@ class LiveConnection extends Emitter {
   async ensureSocket() {
     if (this.socket) return this.socket;
     const { io } = await import('/socket.io/socket.io.esm.min.js');
-    const s = io({ auth: { token: this.token }, transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelayMax: 4000 });
+    const s = io(SERVER || location.origin, { auth: { token: this.token }, transports: ['websocket', 'polling'], tryAllTransports: true, reconnectionDelayMax: 4000 });
     this.socket = s;
     s.on('connect', async () => {
       this.fire('link', 'online');

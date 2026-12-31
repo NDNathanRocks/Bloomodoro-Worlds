@@ -91,15 +91,15 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '20kb' }));
 // Security headers: no framing (clickjacking), a strict content policy, HTTPS only.
-const importMap = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1] || '';
+const importMap = (await import('node:fs')).readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8').replace(/\r\n/g, '\n').match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1] || '';
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' 'sha256-${crypto.createHash('sha256').update(importMap).digest('base64')}' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client`,
+  `script-src 'self' 'sha256-${crypto.createHash('sha256').update(importMap).digest('base64')}' https://accounts.google.com/gsi/client`,
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
   "img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com",
   "media-src 'self' blob: data:",
   "font-src 'self'",
-  "connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://accounts.google.com/gsi/ blob: data:",
+  "connect-src 'self' wss: ws: https://accounts.google.com/gsi/ blob: data:",
   "frame-src https://accounts.google.com/gsi/",
   "worker-src 'self'",
   "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
@@ -125,12 +125,27 @@ function rate(key, max, windowMs) {
 setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now - h.start > 3600000) hits.delete(k); }, 600000).unref();
 const ipOf = req => req.ip || req.socket?.remoteAddress || '?';
 const limit = (name, max, windowMs) => (req, res, next) => rate(`${name}:${ipOf(req)}`, max, windowMs) ? next() : res.status(429).json({ error: 'Too many tries from this network. Please wait a few minutes.' });
+// The iPhone app's pages live inside the app, so its requests carry this one fixed
+// address. No website can have it: browsers only open http and https pages.
+const APP_ORIGINS = ['capacitor://localhost'];
+function fromUs(origin, host) {
+  if (!origin || APP_ORIGINS.includes(origin)) return true;
+  try { return new URL(origin).host === host; } catch { return false; }
+}
+app.use('/api/', (req, res, next) => {
+  const o = req.get('origin');
+  res.vary('Origin');
+  if (!APP_ORIGINS.includes(o)) return next();
+  res.set('Access-Control-Allow-Origin', o);
+  if (req.method !== 'OPTIONS') return next();
+  res.set({ 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Max-Age': '600' });
+  res.sendStatus(204);
+});
 app.use('/api/', limit('api', 120, 60000));
 // Only accept API writes from our own pages (stops other sites posting on someone's behalf).
 app.use('/api/', (req, res, next) => {
   if (req.method === 'GET') return next();
-  const o = req.get('origin');
-  if (o && new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Not allowed.' });
+  if (!fromUs(req.get('origin'), req.get('host'))) return res.status(403).json({ error: 'Not allowed.' });
   next();
 });
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'Something went wrong on the server.' }); });
@@ -367,10 +382,10 @@ const server = createServer(app);
 const ipSockets = new Map();
 const io = new Server(server, {
   pingInterval: 10000, pingTimeout: 20000, maxHttpBufferSize: 2e4,
+  cors: { origin: APP_ORIGINS },
   // only our own pages may open a live connection, and one network can't open hundreds
   allowRequest(req, cb) {
-    const o = req.headers.origin;
-    try { if (o && new URL(o).host !== req.headers.host) return cb('origin', false); } catch { return cb('origin', false); }
+    if (!fromUs(req.headers.origin, req.headers.host)) return cb('origin', false);
     const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
     if ((ipSockets.get(ip) || 0) >= 30 || !rate('sock:' + ip, 60, 60000)) return cb('busy', false);
     cb(null, true);
@@ -741,7 +756,7 @@ async function shutdown() {
   if (stopping) return; stopping = true;
   for (const r of rooms.values()) { try { store.putRoom(r.save()); } catch {} }
   try { io.emit('fx', { kind: 'system', text: 'Bloomodoro is updating. Your round is saved and you’ll reconnect in a moment.', at: Date.now() }); } catch {}
-  try { await store.flush(); } catch (e) { console.error('final save', e); }
+  try { await store.save(); } catch (e) { console.error('final save', e); }
   process.exit(0);
 }
 process.on('SIGTERM', shutdown);

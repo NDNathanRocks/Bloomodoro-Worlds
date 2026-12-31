@@ -12,8 +12,18 @@ class Cache {
   constructor() { this.users = new Map(); this.rooms = new Map(); this.dirty = new Set(); this.timer = null; this.pending = new Map(); this.gone = new Set(); }
   mark(kind, id) {
     this.dirty.add(kind + ':' + id);
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush().catch(e => console.error('save failed', e.message)), 1200);
+    // Never push a waiting save back: in a busy world changes arrive faster than
+    // the delay, and a save that keeps moving would never happen.
+    this.timer ||= setTimeout(() => {
+      this.timer = null;
+      this.save().catch(e => console.error('save failed', e.message));
+    }, 1200);
+  }
+  // One save at a time, so a slow one can't be overtaken by a newer one.
+  save() {
+    const run = (this.saving || Promise.resolve()).catch(() => {}).then(() => this.flush());
+    this.saving = run;
+    return run;
   }
 }
 

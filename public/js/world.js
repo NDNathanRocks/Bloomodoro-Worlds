@@ -668,6 +668,11 @@ export class World {
     this.bloom = this.buildBloom(); this.scene.add(this.bloom);
     this.raycaster = new THREE.Raycaster();
     this.bindInput();
+    // Pinching or scrolling to zoom is the person's own choice, so it's kept.
+    let from = 0;
+    this.controls.addEventListener('start', () => { this.touching = true; from = this.controls.getDistance(); });
+    canvas.addEventListener('wheel', () => { this.ownZoom = true; this.touchedAt = performance.now(); }, { passive: true });
+    this.controls.addEventListener('end', () => { this.touching = false; this.touchedAt = performance.now(); if (Math.abs(this.controls.getDistance() - from) > 0.3) this.ownZoom = true; });
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.renderer.setAnimationLoop(() => this.frame());
@@ -689,14 +694,104 @@ export class World {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.fov = w < 600 ? 52 : 42;
-    // lift the island above the timer card while in a room
-    if (this.shift) this.camera.setViewOffset(w, h, 0, h * this.shift, w, h); else this.camera.clearViewOffset();
+    if (!this.space) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 
+  // The part of the screen the controls leave free, in pixels ({ l, t, r, b }), or null
+  // for all of it. The flower and the people are kept inside it, so nothing covers them.
+  // `snap` looks at the world from my side straight away instead of gliding there.
+  setSpace(space, snap = false) {
+    this.space = space;
+    this.controls.minDistance = space ? 5 : 7; this.controls.maxDistance = space ? 44 : 34;
+    if (!space) { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); return; }
+    if (snap) this.snapView = true;
+  }
+
+  // Me, and up to three others who are closest to me.
+  company() {
+    const me = this.avatars.get(this.me), here = [...this.avatars.values()].filter(a => !a.dim);
+    if (!me) return here.slice(0, 4);
+    return [me, ...here.filter(a => a !== me).sort((a, b) => a.pos.distanceTo(me.pos) - b.pos.distanceTo(me.pos)).slice(0, 3)];
+  }
+
+  // Where the flower and the people would land on screen with no offset.
+  measure(people) {
+    const w = this.canvas.parentElement.clientWidth, h = this.canvas.parentElement.clientHeight, cam = this.camera;
+    const view = cam.view ? { ...cam.view } : null;
+    cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion), v = new THREE.Vector3();
+    const box = { l: Infinity, r: -Infinity, t: Infinity, b: -Infinity };
+    const add = (x, y, z, wide) => { for (const k of [-wide, wide]) { v.set(x, y, z).addScaledVector(side, k).project(cam); const px = (v.x + 1) * w / 2, py = (1 - v.y) * h / 2; box.l = Math.min(box.l, px); box.r = Math.max(box.r, px); box.t = Math.min(box.t, py); box.b = Math.max(box.b, py); } };
+    add(0, 5, 0, 1.5); add(0, 0, 0, 0.4);
+    for (const a of people) { const p = a.group.position; add(p.x, 2.3, p.z, 0.75); add(p.x, -0.1, p.z, 0.75);
+      // name tags stay the same size however far away the camera is
+      v.set(p.x, 2.3, p.z).project(cam); const px = (v.x + 1) * w / 2; box.l = Math.min(box.l, px - 58); box.r = Math.max(box.r, px + 58); }
+    if (view?.enabled) { cam.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height); }
+    return box;
+  }
+
+  frameSpace(dt) {
+    const w = this.canvas.parentElement.clientWidth, h = this.canvas.parentElement.clientHeight, f = this.space, cam = this.camera, c = this.controls;
+    const people = this.company(), me = this.avatars.get(this.me), snap = this.snapView;
+    const off = cam.position.clone().sub(c.target), at = new THREE.Spherical().setFromVector3(off);
+    const now = performance.now(), quiet = !this.touching && !this.keys.size && now - (this.touchedAt || 0) > 6000;
+    if (snap) { at.phi = 1.2; this.ownZoom = false; this.touchedAt = 0; }
+    // Come round slowly when my character has wandered behind the flower.
+    if (me && Math.hypot(me.group.position.x, me.group.position.z) > 0.8) {
+      const want = Math.atan2(me.group.position.x, me.group.position.z), diff = Math.atan2(Math.sin(want - at.theta), Math.cos(want - at.theta));
+      if (snap) at.theta = want - 0.35;
+      else if (quiet && (Math.abs(diff) > 1 || this.turning)) { this.turning = Math.abs(diff) > 0.4; at.theta += Math.sign(diff) * Math.min(Math.abs(diff), dt * 0.4); }
+    }
+    const fit = b => Math.max((b.r - b.l) / Math.max(80, f.r - f.l - 24), (b.b - b.t) / Math.max(80, f.b - f.t - 24));
+    const place = () => { at.radius = Math.max(c.minDistance, Math.min(c.maxDistance, at.radius)); cam.position.setFromSpherical(at).add(c.target); cam.lookAt(c.target); };
+    place();
+    let box = this.measure(people);
+    if (snap) for (let i = 0; i < 24; i++) { const k = fit(box); if (Math.abs(k - 1) < 0.01) break; at.radius *= k; place(); box = this.measure(people); }
+    else if (!this.ownZoom) {
+      // A little slack, so small steps don't make the camera breathe in and out.
+      const k = fit(box); if (k > 1.02 || k < 0.8) { at.radius *= 1 + (k - 1) * Math.min(1, dt * 4); place(); box = this.measure(people); }
+    }
+    const x = (box.l + box.r - f.l - f.r) / 2, y = (box.t + box.b - f.t - f.b) / 2, k = snap || !this.offset ? 1 : Math.min(1, dt * 5);
+    this.offset = { x: lerp(this.offset?.x ?? x, x, k), y: lerp(this.offset?.y ?? y, y, k) };
+    cam.setViewOffset(w, h, this.offset.x, this.offset.y, w, h);
+    if (snap) { this.snapView = false; }
+  }
+
+  // Trees and huts that stand between the camera and a person shrink out of the way.
+  clearView(dt) {
+    const cam = this.camera.position, people = this.space ? this.company() : [];
+    for (const o of [...this.themeGroup.children, ...this.landmarks.values()]) {
+      const u = o.userData;
+      if (u.block === undefined || u.block?.at !== o.uuid) {
+        const b = new THREE.Box3().setFromObject(o), s = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3());
+        const tall = s.y > 1 && Math.max(s.x, s.z) < 6 && Math.hypot(m.x, m.z) < 14 && !(u.grow < 1);
+        if (u.grow < 1) continue; // still growing: look again when it's done
+        u.block = { at: o.uuid, tall, r: Math.max(s.x, s.z) / 2, x: m.x, z: m.z, k: 1, scale: o.scale.clone() };
+      }
+      const q = u.block; if (!q.tall) continue;
+      let hide = false;
+      for (const a of people) {
+        const p = a.group.position, dx = p.x - cam.x, dz = p.z - cam.z, len = Math.hypot(dx, dz) || 1;
+        const along = ((q.x - cam.x) * dx + (q.z - cam.z) * dz) / len, away = Math.abs((q.x - cam.x) * dz - (q.z - cam.z) * dx) / len;
+        if (along < len - 0.3 && along > -q.r && away < q.r + (a === people[0] ? 1.6 : 0.5)) { hide = true; break; }
+      }
+      if (hide === (q.k < 0.01) && (hide || q.k === 1)) continue;
+      q.k = hide ? Math.max(0, q.k - dt * 3.5) : Math.min(1, q.k + dt * 3.5);
+      o.visible = q.k > 0.01; o.scale.copy(q.scale).multiplyScalar(Math.max(0.01, q.k));
+    }
+  }
+
+  // Dark look: the same world with the lamps turned down.
+  setDim(on) {
+    this.dim = on; this.renderer.toneMappingExposure = on ? 0.74 : 1.05;
+    if (this.sky) this.sky.uniforms.d.value = on ? 0.62 : 1;
+  }
+  // Another screen covers the whole world, so there is nothing to draw.
+  setCovered(on) { this.covered = on; if (!on) this.clock.getDelta(); }
+
   groundY() { return 0.0; }
 
-  setShift(v) { this.shift = v; this.resize(); }
   // calmer visuals for older phones: lower resolution, no shadows, fewer particles
   setCalm(on) {
     this.calm = on;
@@ -716,10 +811,11 @@ export class World {
     const skyGeo = new THREE.SphereGeometry(180, 32, 16);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false,
-      uniforms: { a: { value: new THREE.Color(th.sky[0]) }, b: { value: new THREE.Color(th.sky[1]) }, c: { value: new THREE.Color(th.sky[2]) } },
+      uniforms: { d: { value: this.dim ? 0.62 : 1 }, a: { value: new THREE.Color(th.sky[0]) }, b: { value: new THREE.Color(th.sky[1]) }, c: { value: new THREE.Color(th.sky[2]) } },
       vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 a; uniform vec3 b; uniform vec3 c; varying vec3 vp; void main(){ float h = vp.y; vec3 col = h < 0.05 ? mix(a, b, smoothstep(-0.4, 0.05, h)) : mix(b, c, smoothstep(0.05, 0.7, h)); gl_FragColor = vec4(col, 1.0); }',
+      fragmentShader: 'uniform float d; uniform vec3 a; uniform vec3 b; uniform vec3 c; varying vec3 vp; void main(){ float h = vp.y; vec3 col = h < 0.05 ? mix(a, b, smoothstep(-0.4, 0.05, h)) : mix(b, c, smoothstep(0.05, 0.7, h)); gl_FragColor = vec4(col * d, 1.0); }',
     });
+    this.sky = skyMat;
     this.themeGroup.add(new THREE.Mesh(skyGeo, skyMat));
     this.scene.fog = new THREE.Fog(th.fog, th.fogNear || 38, th.fogFar || 140);
     this.ticks = [];
@@ -1115,6 +1211,7 @@ export class World {
   perfCheck() { this._fs = []; }
   slow() { const a = [...(this._fs || [])].sort((x, y) => x - y); return a.length >= 30 && a[a.length >> 1] > 1 / 26; }
   frame() {
+    if (this.covered) return;
     if (this.throttle && (this._sk = ((this._sk || 0) + 1) % 3)) return;
     const dt = Math.min(0.05, this.clock.getDelta());
     if (this._fs && this._fs.length < 300 && !this.throttle) this._fs.push(dt);
@@ -1245,11 +1342,13 @@ export class World {
     if (this.bloomCamT > 0) {
       this.bloomCamT -= dt;
       this.controls.target.lerp(new THREE.Vector3(0, 2.6, 0), Math.min(1, dt * 2.5));
-    } else if (this.followId && this.avatars.has(this.followId)) {
+    } else if (!this.space && this.followId && this.avatars.has(this.followId)) {
       const a = this.avatars.get(this.followId).group.position;
       this.controls.target.lerp(new THREE.Vector3(a.x * 0.7, 1.3, a.z * 0.7), Math.min(1, dt * 3));
     } else this.controls.target.lerp(new THREE.Vector3(0, 1.2, 0), Math.min(1, dt * 1.2));
     this.controls.update();
+    if (this.space) this.frameSpace(dt);
+    this.clearView(dt);
     this.renderer.render(this.scene, this.camera);
     this.updateOverlay(dt);
   }

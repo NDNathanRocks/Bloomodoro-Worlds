@@ -6,7 +6,8 @@
 <title>Bloomodoro Worlds</title>
 <meta name="claude:search" content="Bloomodoro Worlds is a cozy shared pomodoro timer where friends focus together on a tiny 3D world. Each character, with an optional pet, tends a garden that grows with every focus round, and focusing earns levels, cosmetics and pets. Friends send reactions, emotes, thoughts, high fives, nudges and chat. It looks like a soft low-poly island game with twelve worlds, break-time mini games and gentle ambient sounds.">
 <!--OG-->
-<meta name="theme-color" content="#f3d9c6">
+<meta name="theme-color" content="#fff0f4">
+<script src="js/look.js?v=__V__"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,12 +16,13 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/rounded-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css?v=__V__">
+<link rel="stylesheet" href="css/shell.css?v=__V__">
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "./js/vendor/three/three.module.min.js",
+  "three/addons/controls/OrbitControls.js": "./js/vendor/three/OrbitControls.js"
 } }
 </script>
 </head>
@@ -49,91 +51,108 @@
       <p class="fine" id="demoNote" hidden>Preview: three pretend friends join you, rounds last 2 minutes and count 10x toward levels, so you can see things grow. Progress stays in this browser.</p>
       <p class="fine legal"><a href="/privacy.html" target="_blank">Privacy</a> · <a href="/terms.html" target="_blank">Terms</a></p>
     </div>
-    <div id="lobby" hidden>
-      <p class="hello"><span id="helloLine"></span> <button class="link" id="signOut">Not you?</button></p>
-      <div id="lobbyLevel" class="lobbyLevel"></div>
-      <div class="row wrap"><button class="btn ghost" id="editAvatar1">Your character</button><button class="btn ghost" id="journey1">Your journey</button><button class="btn ghost" id="settings1">Settings</button></div>
-      <div id="liveNow" class="liveNow" hidden></div>
-      <div id="tutorialBox"></div>
-      <div id="questsBox"></div>
+  </div>
+</section>
+
+<!-- Home, with its four tabs -->
+<section id="lobby" data-tab="home" hidden>
+  <header class="hello">
+    <div><h1 id="homeTitle"></h1><p id="homeSub"></p></div>
+    <button type="button" id="homeLevel" aria-label="Your level and journey"></button>
+  </header>
+  <main class="panel" id="panel">
+    <div class="page" data-page="home">
+      <div class="col">
+        <button type="button" class="go" id="goBtn"></button>
+        <div class="lens" id="lens" role="group" aria-label="Round length"></div>
+        <div id="tutorialBox"></div>
+        <div id="bedBox"></div>
+      </div>
+      <div class="col">
+        <div id="liveNow" hidden></div>
+        <div id="questsBox"></div>
+      </div>
+    </div>
+    <div class="page" data-page="worlds" hidden>
+      <div class="pageHead"><h1>Worlds</h1><button type="button" class="btn accent" id="newWorldBtn" aria-expanded="false" aria-controls="newWorld">New world</button></div>
+      <div id="newWorld" class="newWorld" hidden>
+        <form id="createForm">
+          <div class="nameRow"><input id="roomName" maxlength="40" placeholder="Name it" aria-label="World name"><button type="button" class="btn icon" id="nameDice" aria-label="Suggest another name" title="Suggest another name">🎲</button></div>
+          <div class="worlds" id="worldPick"></div>
+          <label class="toggle"><input type="checkbox" id="makePublic"> <span id="publicLabel">List it in community worlds so anyone can join</span></label>
+          <button class="btn primary wide" type="submit">Plant a new world</button>
+        </form>
+      </div>
       <div id="myWorldsBox"></div>
-      <div id="friendsBox"></div>
       <div id="worldsBox"></div>
-      <h2>Start a world</h2>
-      <form id="createForm">
-        <div class="nameRow"><input id="roomName" maxlength="40" placeholder="Name it" aria-label="World name"><button type="button" class="btn icon" id="nameDice" aria-label="Suggest another name" title="Suggest another name">🎲</button></div>
-        <div class="worlds" id="worldPick"></div>
-        <label class="toggle"><input type="checkbox" id="makePublic"> <span id="publicLabel">List it in community worlds so anyone can join</span></label>
-        <button class="btn primary wide" type="submit">Plant a new world</button>
-      </form>
-      <h2>Join a friend</h2>
+      <h2>Have an invite?</h2>
       <form id="joinForm" class="row">
-        <input id="joinCode" placeholder="Paste an invite or friend link" required>
+        <input id="joinCode" placeholder="Paste an invite or friend link" aria-label="Invite or friend link" required>
         <button class="btn" type="submit">Join</button>
       </form>
     </div>
-  </div>
+    <div class="page" data-page="friends" hidden>
+      <div class="pageHead"><h1>Friends</h1><button type="button" class="btn accent" id="myQrBtn">Add a friend</button></div>
+      <div id="friendsBox"></div>
+    </div>
+    <div class="page" data-page="you" hidden><div id="youBox"></div></div>
+  </main>
+  <nav id="tabs" aria-label="Main"></nav>
 </section>
 
 <!-- Room -->
 <section id="room" hidden>
   <header class="top">
-    <div class="pill roomInfo">
-      <button class="icon" id="leaveBtn" aria-label="Back to start"></button>
-      <div><b id="roomTitle"></b><small id="roomWorld"></small></div>
-      <button class="btn small accent" id="inviteBtn"></button>
+    <div class="roomInfo">
+      <button class="round" id="leaveBtn" aria-label="Leave this world"></button>
+      <button type="button" class="roomName" id="roomInfo"><b id="roomTitle"></b><small id="roomWorld"></small></button>
     </div>
-    <div class="pill tools">
-      <div class="faces" id="faces"></div>
-      <span class="link-dot" id="linkDot" title="Connected"></span>
-      <button class="icon" id="boardBtn" aria-label="Community board" hidden></button>
-      <button class="icon" id="soundBtn" aria-label="Sounds"></button>
-      <button class="icon lvBtn" id="levelBtn" aria-label="Your level and journey"></button>
-      <button class="icon" id="menuBtn" aria-label="More"></button>
+    <div class="tools">
+      <button class="round" id="boardBtn" aria-label="Community board" hidden></button>
+      <button type="button" class="people" id="peopleBtn"><span class="faces" id="faces"></span><span id="peopleText"></span><i class="link-dot" id="linkDot" title="Connected"></i></button>
+      <button class="round" id="menuBtn" aria-label="More"></button>
     </div>
   </header>
 
-  <aside id="boardPanel" class="panel" hidden>
+  <aside id="boardPanel" class="side" hidden>
     <div class="panelHead"><b id="boardTitle">Community board</b><button class="icon" id="boardClose" aria-label="Close board"></button></div>
     <p class="boardPrompt" id="boardPrompt"></p>
     <form id="postForm" class="row"><input id="postInput" maxlength="140" placeholder="Share a win or what you're working on" autocomplete="off"><button class="btn primary">Post</button></form>
     <ol id="boardList"></ol>
   </aside>
 
-  <aside id="feed" class="panel" hidden>
-    <div class="panelHead"><b>Garden chat</b><button class="icon" id="feedClose" aria-label="Close chat"></button></div>
-    <ol id="feedList"></ol>
-    <form id="chatForm" class="row"><input id="chatInput" maxlength="280" placeholder="Say something kind" autocomplete="off"><button class="btn primary" aria-label="Send">Send</button></form>
-  </aside>
-
-  <div class="bottom">
-    <div class="timer card" id="timerCard">
+  <div class="bottom" id="bottom">
+    <div class="nearPill" id="nearPill" hidden></div>
+    <div class="sheet tray" id="sheet" hidden></div>
+    <aside id="feed" class="tray" hidden>
+      <div class="panelHead"><b>Garden chat</b><button class="icon" id="feedClose" aria-label="Close chat"></button></div>
+      <ol id="feedList"></ol>
+      <form id="chatForm" class="row"><input id="chatInput" maxlength="280" placeholder="Say something kind" aria-label="Message" autocomplete="off"><button class="btn primary">Send</button></form>
+    </aside>
+    <div class="timer" id="timerCard" data-phase="idle">
+      <button type="button" class="grab" id="grabBtn" aria-label="More timer options" aria-expanded="false" aria-controls="timerMore"></button>
       <div class="pausedBanner" id="pausedBanner" hidden></div>
-      <div class="phase"><span id="phaseChip">Ready</span><span id="roundInfo"></span><span class="hostChip" id="hostChip"></span></div>
-      <div class="clock" id="clock">25:00</div>
+      <div class="tRow">
+        <button type="button" class="clockBtn" id="clockBtn" aria-label="Timer"><span class="clock" id="clock">25:00</span><small id="phaseChip">Ready</small></button>
+        <button type="button" class="round" data-sheet="react" aria-label="React" aria-expanded="false"></button>
+        <button type="button" class="round" id="chatBtn" aria-label="Chat"><span class="badge" id="chatBadge" hidden></span></button>
+        <button type="button" class="round main" id="mainBtn"></button>
+      </div>
       <div class="bar"><i id="roundBar"></i></div>
-      <div class="xpLive" id="xpLive" hidden></div>
       <p class="hint" id="hint"></p>
       <button type="button" class="aimLine" id="aimLine"></button>
-      <div class="controls">
-        <button class="btn primary big" id="mainBtn">Start focus</button>
-        <button class="icon round" id="skipBtn" aria-label="Skip"></button>
-        <button class="icon round" id="timerSettingsBtn" aria-label="Timer settings"></button>
+      <div class="onBreak" id="arcadeRow" hidden><button type="button" class="chip" id="breatheBtn">🫧 Take a breath</button><button type="button" class="chip play" id="arcadeBtn"></button><span id="arcadeInfo"></span></div>
+      <div class="more" id="timerMore">
+        <p class="phase"><span id="roundInfo"></span><span id="hostChip"></span></p>
+        <div class="xpLive" id="xpLive" hidden></div>
+        <div class="acts"><button type="button" class="btn small" id="skipBtn"></button><button type="button" class="btn small" id="fsBtn">Dim the screen</button></div>
+        <button type="button" class="opt" id="tagChip"></button>
+        <button type="button" class="opt" id="soundBtn"></button>
+        <button type="button" class="opt" id="strictChip"></button>
+        <button type="button" class="opt" id="timerSettingsBtn"></button>
+        <button type="button" class="goalChip" id="goalChip"><span id="goalText"></span><span class="goalTrack"><i id="goalFill"></i></span></button>
       </div>
-      <div class="modeRow"><button type="button" class="modeChip" id="tagChip"></button><button type="button" class="modeChip" id="strictChip"></button><button type="button" class="modeChip" id="breatheBtn" hidden><span>🫧</span>Take a breath</button><button type="button" class="modeChip" id="fsBtn" hidden><span>🌙</span>Focus screen</button></div>
-      <div class="arcadeRow" id="arcadeRow" hidden><button type="button" class="arcBtn" id="arcadeBtn"></button><span id="arcadeInfo"></span></div>
-      <button class="goalChip" id="goalChip"><span class="goalTrack"><i id="goalFill"></i></span><span id="goalText"></span></button>
-    </div>
-    <div class="nearPill" id="nearPill" hidden></div>
-    <div class="dock card">
-      <div class="sheet" id="sheet" hidden></div>
-      <div class="dockRow" role="toolbar" aria-label="Say hi">
-        <button type="button" class="dockBtn" data-sheet="react"><span class="dIcon">😊</span><span>React</span></button>
-        <button type="button" class="dockBtn" data-sheet="emote"><span class="dIcon">💃</span><span>Emote</span></button>
-        <button type="button" class="dockBtn" data-sheet="thought"><span class="dIcon">💭</span><span>Thought</span></button>
-        <button type="button" class="dockBtn" data-sheet="aim"><span class="dIcon">🎯</span><span>Aim</span></button>
-        <button type="button" class="dockBtn" id="chatBtn"><span class="dIcon">💬</span><span>Chat</span><span class="badge" id="chatBadge" hidden></span></button>
-      </div>
+      <div class="roundDone" id="roundDone" aria-live="polite" hidden></div>
     </div>
   </div>
   <div class="walkHint" id="walkHint">Tap the ground to walk around<span class="desk">, or use WASD</span></div>
@@ -141,7 +160,6 @@
 
 <!-- Dialogs -->
 <canvas id="confetti" aria-hidden="true"></canvas>
-<div class="roundDone" id="roundDone" hidden></div>
 <div class="milestone" id="milestone" hidden></div>
 <div id="focusScreen" hidden><div class="fsInner"><p class="fsPhase" id="fsPhase"></p><div class="fsClock" id="fsClock"></div><div class="fsBar"><i id="fsBar"></i></div><p class="fsAim" id="fsAim"></p><p class="fsHint">Tap anywhere to come back</p></div>
   <div class="fsCheck" id="fsCheck" hidden><span class="fsCheckIcon">🌱</span><h2>Still focusing?</h2><p id="fsCheckText"></p><button class="btn primary big" id="fsYes" type="button">I’m here</button></div></div>

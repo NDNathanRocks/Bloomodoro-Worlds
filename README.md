@@ -91,12 +91,20 @@ around a minute. Live rooms keep it awake while people are focusing.
 4. Authorized JavaScript origins: your Render address (and `http://localhost:3000`).
 5. Copy the Client ID into `GOOGLE_CLIENT_ID` on Render. It redeploys by itself.
 
+## iPhone app
+
+`mobile/` wraps the same web app for iPhone and adds a native Live Activity. GitHub builds it
+on a Mac for the simulator (`.github/workflows/ios.yml`), with no Apple account needed.
+`mobile/NEXT-STEPS.md` lists what the account owner still has to do. Design mockups:
+`npm run mockups`. The 3D code (three.js) is kept in `public/js/vendor/three`.
+
 ## Files
 - `server.js`: web server, rooms over Socket.IO, Google token check, progress
 - `store.js`: Postgres or file storage
 - `public/js/room.js`: room and timer rules, shared by the server and the offline demo
 - `public/js/progression.js`: levels, XP, cosmetics, pets, milestones
 - `public/js/world.js`: the three.js worlds, plants, landmarks, characters and pets
+- `public/js/look.js`: light, dark or match the device · `shell.js`: small rules behind Home and the timer bar
 - `public/js/main.js`: screens and controls · `audio.js`: sounds · `net.js` / `demo.js`: connections
 
 ## v5: focus tools, safety and a friendlier social bar

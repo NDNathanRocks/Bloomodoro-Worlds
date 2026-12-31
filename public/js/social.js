@@ -68,7 +68,7 @@ export async function qrCard({ url, title, sub, color = '#c8674a', accent = '#f3
   g.globalAlpha = 1;
   g.fillStyle = '#2b2420'; g.textAlign = 'center';
   g.font = '600 50px Fraunces, Georgia, serif'; g.fillText(title, W / 2, 112, W - 80);
-  g.font = '500 28px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(43,36,32,.7)'; g.fillText(sub, W / 2, 160, W - 80);
+  g.font = '500 28px Rounded, system-ui, sans-serif'; g.fillStyle = 'rgba(43,36,32,.7)'; g.fillText(sub, W / 2, 160, W - 80);
   // white tile for the code
   const T = 520, tx = (W - T) / 2, ty = 210;
   g.shadowColor = 'rgba(43,36,32,.16)'; g.shadowBlur = 40; g.shadowOffsetY = 12;
@@ -96,7 +96,7 @@ export async function qrCard({ url, title, sub, color = '#c8674a', accent = '#f3
   g.beginPath(); g.arc(cx, cy, rr + 10, 0, Math.PI * 2); g.fillStyle = '#fffdf9'; g.fill();
   if (person) await drawPic(g, person, cx, cy, rr);
   else { g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.fillStyle = mix(color, '#ffffff', 0.6); g.fill(); g.font = `${rr * 1.2}px system-ui, "Apple Color Emoji", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emblem, cx, cy + rr * 0.08); g.textBaseline = 'alphabetic'; }
-  g.font = '500 26px Inter, system-ui, sans-serif'; g.fillStyle = 'rgba(43,36,32,.65)'; g.fillText('Point your phone camera at the code', W / 2, ty + T + 64);
+  g.font = '500 26px Rounded, system-ui, sans-serif'; g.fillStyle = 'rgba(43,36,32,.65)'; g.fillText('Point your phone camera at the code', W / 2, ty + T + 64);
   g.font = '600 30px Fraunces, Georgia, serif'; g.fillStyle = mix(color, '#2b2420', 0.4); g.fillText('🌸 ' + footer, W / 2, H - 70);
   return c;
 }

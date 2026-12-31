@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bloomodoro app mockup</title>
+<meta name="claude:search" content="Clickable mockup of the Bloomodoro focus app over its real 3D garden: Home, Worlds, Friends and You tabs, and a focus timer that shrinks to a slim bar, opens, and fades away.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<script type="importmap">{ "imports": { "three": "./js/vendor/three/three.module.min.js", "three/addons/controls/OrbitControls.js": "./js/vendor/three/OrbitControls.js" } }</script>
+</head>
+<body data-view="home" data-tab="home">
+<div id="stage"><canvas id="scene" aria-label="Your garden"></canvas><div id="overlay" aria-hidden="true"></div></div>
+
+<main id="home">
+  <header class="hello"><h1 id="title">Clover Garden</h1><p id="sub">Your last world. 6 h 40 min grown</p></header>
+  <div class="panel" id="panel"></div>
+  <nav id="tabs" aria-label="Main"></nav>
+</main>
+
+<section id="timer" aria-label="Focus timer">
+  <div class="topbar">
+    <button class="round" data-go="home" aria-label="Leave world"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="faces" data-go="home" data-tab="friends" aria-label="Juniper and Milo are here"><i class="face f1"></i><i class="face f2"></i><span>3 here</span></button>
+  </div>
+  <div class="tray" id="tray"></div>
+  <div class="bar" id="bar"></div>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
