@@ -135,14 +135,15 @@ async function link() {
   await write('betaAppLocalizations', 'app', app.id, { description: ABOUT, feedbackEmail: email, privacyPolicyUrl: 'https://bloomodoro-worlds.onrender.com/privacy.html' });
   await write('betaBuildLocalizations', 'build', build.id, { whatsNew: TRY });
   const review = (await apple(`apps/${app.id}/betaAppReviewDetail`)).data;
-  if (!review.attributes.notes) await apple(`betaAppReviewDetails/${review.id}`, { data: { type: 'betaAppReviewDetails', id: review.id, attributes: { demoAccountRequired: false, notes: 'No account is needed: type any name and press Continue. People can report and block each other from a character or a post, and delete their account under You, Account.' } } }, 'PATCH');
+  // Apple takes the notes only together with someone to contact, and only the owner can say who.
+  const empty = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].filter(k => !review.attributes[k]);
+  if (!empty.length && !review.attributes.notes) await apple(`betaAppReviewDetails/${review.id}`, { data: { type: 'betaAppReviewDetails', id: review.id, attributes: { demoAccountRequired: false, notes: 'No account is needed: type any name and press Continue. People can report and block each other from a character or a post, and delete their account under You, Account.' } } }, 'PATCH');
 
   let group = (await apple(`apps/${app.id}/betaGroups?limit=200`)).data.find(g => !g.attributes.isInternalGroup);
   if (!group) group = (await apple('betaGroups', { data: { type: 'betaGroups', attributes: { name: 'Friends', publicLinkEnabled: true, feedbackEnabled: true }, relationships: { app: { data: { type: 'apps', id: app.id } } } } })).data;
   if (!group.attributes.publicLink) group = (await apple(`betaGroups/${group.id}`, { data: { type: 'betaGroups', id: group.id, attributes: { publicLinkEnabled: true } } }, 'PATCH')).data;
   console.log(`Public link: ${group.attributes.publicLink || 'not made yet'}`);
 
-  const empty = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail'].filter(k => !review.attributes[k]);
   if (empty.length) return console.log(`Not sent to Apple yet. The owner still has to fill in under Test Information: ${empty.join(', ')}`);
   await apple(`betaGroups/${group.id}/relationships/builds`, { data: [{ type: 'builds', id: build.id }] });
   const state = async () => (await apple(`builds/${build.id}/buildBetaDetail`)).data.attributes.externalBuildState;
