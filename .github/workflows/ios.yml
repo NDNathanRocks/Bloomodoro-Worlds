@@ -1,6 +1,7 @@
 name: iPhone app
-# Builds for the simulator, which needs no Apple account, then plays through a
-# round on it to check that the app and its Live Activity really start.
+# "simulator" needs no Apple account. It plays through a round to check that the app
+# and its Live Activity really start. "testflight" signs the app and sends it to
+# TestFlight. It runs when started by hand (Actions, iPhone app, Run workflow).
 on:
   push:
     branches: [ios-foundation]
@@ -9,10 +10,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-${{ github.ref }}-${{ github.event_name }}
+  # An upload is never cut off half way.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   simulator:
+    if: github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -92,3 +95,58 @@ jobs:
             live.log
             ${{ runner.temp }}/build.log
           if-no-files-found: ignore
+
+  testflight:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      BLOOM_SERVER: https://bloomodoro-worlds.onrender.com
+      # Goes up by itself on every run, and on every retry of a run.
+      BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+      - name: Install
+        run: npm ci & a=$!; (cd mobile && npm ci) & b=$!; wait $a && wait $b
+      - name: Gather the web app
+        run: npm run sync
+        working-directory: mobile
+      - name: Build
+        working-directory: mobile/ios/App
+        # Signed in the next step, so no throwaway development certificate is made each time.
+        run: |
+          set -o pipefail
+          xcodebuild archive -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" | grep -E "error:|warning: .*(Bloom|App/)|ARCHIVE"
+      - name: Sign and send to TestFlight
+        working-directory: mobile/ios/App
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          umask 077
+          key="$RUNNER_TEMP/asc.p8"; trap 'rm -f "$key"' EXIT
+          node "$GITHUB_WORKSPACE/scripts/app-store.mjs" key "$key"
+          app="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
+          # The export step reads what the app is allowed to do from this first, local signature.
+          for f in "$app"/Frameworks/*.framework "$app"/PlugIns/*.appex; do [ -e "$f" ] && codesign -f -s - "$f"; done
+          if [ -f App/App.entitlements ]; then codesign -f -s - --entitlements App/App.entitlements "$app"; else codesign -f -s - "$app"; fi
+          plist="$RUNNER_TEMP/export.plist"
+          for kv in "method string app-store-connect" "destination string upload" "signingStyle string automatic" "teamID string $APPLE_TEAM_ID" "manageAppVersionAndBuildNumber bool false" "uploadSymbols bool true"; do
+            /usr/libexec/PlistBuddy -c "Add :$kv" "$plist" > /dev/null
+          done
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportOptionsPlist "$plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 \
+            | grep -E "error:|Upload|EXPORT|rror Domain" | cut -c1-600
+          echo "Sent build $BUILD_NUMBER"

@@ -1,8 +1,11 @@
 // Talks to App Store Connect from GitHub Actions, where the keys live.
 // Only prints results picked by hand below: never a key, a token, the team ID,
 // or Apple's raw replies, because this repo and its logs are public.
-//   node scripts/app-store.mjs register   makes sure the app's bundle ID exists
+//   node scripts/app-store.mjs register   makes sure the bundle IDs exist, with Sign in with Apple on
+//   node scripts/app-store.mjs key FILE   writes the key file for Xcode
+//   node scripts/app-store.mjs builds     lists the newest TestFlight builds
 import crypto from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const APP_ID = 'com.bloomodoro.worlds', APP_NAME = 'Bloomodoro Worlds';
@@ -49,24 +52,48 @@ async function apple(path, body) {
 // Apple's filter also returns longer IDs that start the same, so match exactly.
 const findId = async id => (await apple(`bundleIds?filter[identifier]=${id}&limit=200`)).data.find(b => b.attributes.identifier === id);
 
+async function ensureId(id, name) {
+  const found = await findId(id);
+  if (found) { console.log(`${id}: already registered`); return found; }
+  await apple('bundleIds', { data: { type: 'bundleIds', attributes: { identifier: id, name, platform: 'IOS' } } });
+  const made = await findId(id);
+  if (!made) throw new Error(`${id} was sent to Apple but is not in the list yet.`);
+  console.log(`${id}: registered now`);
+  return made;
+}
+const findApp = async () => (await apple(`apps?filter[bundleId]=${APP_ID}`)).data.find(a => a.attributes.bundleId === APP_ID);
+
 async function register() {
-  let found = await findId(APP_ID);
-  if (found) console.log(`${APP_ID}: already registered`);
-  else {
-    await apple('bundleIds', { data: { type: 'bundleIds', attributes: { identifier: APP_ID, name: APP_NAME, platform: 'IOS' } } });
-    found = await findId(APP_ID);
-    if (!found) throw new Error(`${APP_ID} was sent to Apple but is not in the list yet.`);
-    console.log(`${APP_ID}: registered now`);
+  const app = await ensureId(APP_ID, APP_NAME);
+  await ensureId(WIDGET_ID, 'Bloomodoro Lock Screen');
+  console.log(`APPLE_TEAM_ID matches this account: ${app.attributes.seedId === need('APPLE_TEAM_ID') ? 'yes' : 'NO'}`);
+  const has = async () => (await apple(`bundleIds/${app.id}/bundleIdCapabilities`)).data.some(c => c.attributes.capabilityType === 'APPLE_ID_AUTH');
+  if (!await has()) {
+    await apple('bundleIdCapabilities', { data: { type: 'bundleIdCapabilities',
+      attributes: { capabilityType: 'APPLE_ID_AUTH', settings: [{ key: 'APPLE_ID_AUTH_APP_CONSENT', options: [{ key: 'PRIMARY_APP_CONSENT' }] }] },
+      relationships: { bundleId: { data: { type: 'bundleIds', id: app.id } } } } });
   }
-  console.log(`APPLE_TEAM_ID matches this account: ${found.attributes.seedId === need('APPLE_TEAM_ID') ? 'yes' : 'NO'}`);
-  console.log(`${WIDGET_ID} (lock screen part): ${await findId(WIDGET_ID) ? 'registered' : 'not registered yet'}`);
-  const apps = (await apple(`apps?filter[bundleId]=${APP_ID}`)).data.filter(a => a.attributes.bundleId === APP_ID);
-  console.log(`App in App Store Connect: ${apps.length ? 'exists' : 'not created yet'}`);
+  console.log(`Sign in with Apple: ${await has() ? 'on' : 'OFF'}`);
+  console.log(`App in App Store Connect: ${await findApp() ? 'exists' : 'not created yet'}`);
 }
 
-const jobs = { register };
+async function builds() {
+  const app = await findApp();
+  if (!app) throw new Error('The app is not in App Store Connect yet.');
+  const { data } = await apple(`builds?filter[app]=${app.id}&sort=-uploadedDate&limit=5`);
+  if (!data.length) console.log('Build: none yet');
+  for (const b of data) console.log(`Build ${b.attributes.version}: ${b.attributes.processingState}, uploaded ${b.attributes.uploadedDate}`);
+}
+
+// Writes the key in the layout Xcode expects, readable only by this user.
+async function key() {
+  if (!process.argv[3]) throw new Error('Say where to write the key.');
+  writeFileSync(process.argv[3], readKey(need('ASC_PRIVATE_KEY')).export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+}
+
+const jobs = { register, builds, key };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = jobs[process.argv[2]];
-  if (!job) { console.error('Use: node scripts/app-store.mjs register'); process.exit(1); }
+  if (!job) { console.error('Use: node scripts/app-store.mjs register|builds|key'); process.exit(1); }
   job().catch(e => { console.error(e.message); process.exit(1); });
 }
