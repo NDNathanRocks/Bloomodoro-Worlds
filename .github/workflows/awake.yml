@@ -1,0 +1,17 @@
+# Wakes the free server, so people don't wait for it. The server then keeps itself awake
+# (see awake.js); this is for the morning and for when it has dozed off anyway.
+# GitHub often starts these late, and stops them after 60 days without a commit
+# (Actions, Keep the server awake, Enable workflow).
+name: Keep the server awake
+on:
+  schedule:
+    - cron: '7,22,37,52 0-8,14-23 * * *' # UTC, all but the nap in awake.js
+  workflow_dispatch:
+permissions: {}
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This page also reads the database, which keeps the free database from being paused.
+      - run: curl -fsS -o /dev/null -w "awake after %{time_total} s\n" --max-time 90 --retry 2 --retry-all-errors https://bloomodoro-worlds.onrender.com/api/worlds
