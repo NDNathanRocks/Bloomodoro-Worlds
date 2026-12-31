@@ -230,10 +230,13 @@ function showWelcome(invited) {
   $('haveCode').onclick = () => openRedeem(invited);
   $('guestForm').onsubmit = async e => {
     e.preventDefault();
-    const name = $('guestName').value.trim().slice(0, 24) || 'Friend';
-    profile.name = name; saveProfile();
+    const name = $('guestName').value.trim().slice(0, 24) || 'Friend', btn = e.target.querySelector('[type=submit]');
+    if (btn.disabled) return;
+    profile.name = name; saveProfile(); btn.disabled = true;
+    const slow = setTimeout(() => { btn.textContent = 'One moment…'; }, 600);
     try { const u = await conn.signInGuest(name, { ms: Date.now() - shownAt, website: $('guestSite').value }); myStats = { ...emptyStats(), ...u.stats }; sound.start(); invited ? enterRoom(invited) : showLobby(); }
     catch (err) { toast(err.message); }
+    finally { clearTimeout(slow); btn.disabled = false; btn.textContent = 'Continue'; }
   };
 }
 
@@ -439,6 +442,10 @@ async function startFocusing(e) {
     const w = lastWorld(), id = w?.id || await conn.create({ name: worldName('meadow'), theme: 'meadow', isPublic: false });
     await enterRoom(id);
     if (!state || state.phase !== 'idle') return; // a round is already running there, so you've joined it
+    // Nobody is here to start it: the world makes you the host within a moment.
+    const away = () => state && !state.members.some(m => m.id === state.hostId && m.online);
+    for (let i = 0; i < 12 && away(); i++) await new Promise(r => setTimeout(r, 250));
+    if (!state || state.phase !== 'idle') return;
     if (state.hostId !== me) return toast(`${nameOf(state.hostId)} starts the rounds here. Say what you’re working on while you wait.`);
     // Someone else's timer is left alone; on your own, the length you picked is used.
     if (state.members.filter(m => m.online).length < 2 && state.settings.focusMin !== roundLen) conn.act({ type: 'settings', settings: { ...state.settings, focusMin: roundLen, ...breaksFor(roundLen) } });
@@ -627,7 +634,7 @@ function renderTimer() {
   world.setPhase(ph, ph === 'focus' ? progress : 0);
   const withMe = state.members.filter(m => m.online).length - 1;
   const mine = state.members.find(m => m.id === me), vow = ph === 'focus' && !!mine?.vow && !mine.broke;
-  $('phaseChip').textContent = paused ? 'Paused' : mine?.broke && ph === 'focus' ? 'Won’t count' : ph === 'focus' ? (vow ? '🔒 ' : '') + (withMe > 0 ? `Focusing with ${withMe}` : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') : `${state.settings.shortMin} min break after`;
+  $('phaseChip').textContent = $('linkDot').classList.contains('off') ? 'Reconnecting…' : paused ? 'Paused' : mine?.broke && ph === 'focus' ? 'Won’t count' : ph === 'focus' ? (vow ? '🔒 ' : '') + (withMe > 0 ? `Focusing with ${withMe}` : 'Focusing') : ph === 'break' ? (state.breakKind === 'long' ? 'Long break' : 'Short break') : `${state.settings.shortMin} min break after`;
   const endsAt = ph !== 'idle' && !paused ? new Date(Date.now() + left).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase() + 'm') : '';
   $('roundInfo').textContent = ph === 'idle' ? `${state.settings.focusMin} / ${state.settings.shortMin} min` : `Round ${state.round}${endsAt ? ` · ends ${endsAt}` : ''}`;
   const focusing = state.members.filter(m => m.online && m.status === 'focusing').length;
@@ -793,7 +800,7 @@ document.addEventListener('visibilitychange', () => {
 let bloomMissed = false;
 function welcomeBack() {
   if (!state || document.hidden || !$('focusScreen').hidden) return;
-  if (bloomMissed && state.phase === 'break') { bloomMissed = false; world.replayBloom(); milestone('🌸 Your bloom opened while you were away'); sound.chime?.(0.06, true); }
+  if (bloomMissed && state.phase === 'break') { bloomMissed = false; world.replayBloom(); milestone('🌸 Your flower opened'); sound.chime?.(0.06, true); }
   else if (state.phase === 'focus') world.bloomPulse(0.7);
 }
 

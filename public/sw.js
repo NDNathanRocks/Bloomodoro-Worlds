@@ -1,6 +1,6 @@
 // Keeps the app shell available, so the website opens fast and works offline.
 // Live room data always comes from the network.
-const CACHE = 'bloom-v25';
+const CACHE = 'bloom-v26';
 const SHELL = ['/', '/index.html', '/css/app.css', '/css/shell.css', '/js/look.js', '/js/shell.js', '/js/main.js', '/js/world.js', '/js/vendor/three/three.module.min.js', '/js/vendor/three/OrbitControls.js', '/js/themes.js', '/js/social.js', '/js/arcade.js', '/js/names.js', '/js/vendor/qrcode.js', '/js/net.js', '/js/live.js', '/js/audio.js', '/js/room.js', '/js/loot.js', '/js/eggs.js', '/js/nest.js', '/js/demo.js', '/js/offline.js', '/js/native.js', '/js/loading.js', '/js/progression.js', '/js/moderation.js', '/fonts/fraunces.woff2', '/fonts/rounded-500.woff2', '/fonts/rounded-700.woff2', '/fonts/rounded-800.woff2', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

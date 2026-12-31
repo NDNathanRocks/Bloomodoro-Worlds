@@ -36,8 +36,13 @@ GitHub stops the job after 60 days without a commit. To start it again: **Action
 On GitHub: **Actions, iPhone app, Run workflow**. The build number goes up by itself. In App Store Connect, open **TestFlight** and add yourself under **Internal Testing** to install it.
 
 ## 7. Before App Review
-- Fill in **App Privacy** (not used for tracking, linked to the person): user ID, name, photos (the Google picture), other user content, and product interaction.
-- Answer the age rating questions, saying people can chat with each other.
-- Privacy policy: `https://bloomodoro-worlds.onrender.com/privacy.html`. Support: `https://bloomodoro-worlds.onrender.com/terms.html`.
-- In the review notes, say that no account is needed: type any name and press Continue.
-- The app also supports iPad, so Apple will want iPad screenshots too.
+Everything to paste is in `mobile/store`: `listing.md`, `answers.md` and `screenshots`. The app is for iPhone only, so no iPad pictures are needed.
+1. In **Business**, accept any waiting agreement.
+2. Fill in the page from `listing.md`, and App Privacy, Age Rating and the review notes from `answers.md`. Read the answers first: they are your statements to Apple.
+3. Add your copyright line, and a contact name, phone and email for the reviewer.
+4. Switch Render to a paid plan for the review and launch week, so a reviewer never meets the nap.
+5. Pick the newest build and press **Add for Review**, then **Submit**.
+
+## 8. Later
+- From April 2027 Apple wants iPhone Duo screenshots from apps built with the iOS 27.1 SDK or newer.
+- To really block other apps in strict mode, send the request in `mobile/store/screen-time-request.md`.
